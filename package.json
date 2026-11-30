@@ -12,6 +12,9 @@
     "migrate:status": "node scripts/migrate.js --status",
     "seed": "node scripts/seed.js",
     "create-admin": "node scripts/create-admin.js",
+    "import:locations": "node scripts/import-locations.js",
+    "backup": "node scripts/backup.js",
+    "restore": "node scripts/restore.js",
     "test": "vitest run"
   },
   "dependencies": {
