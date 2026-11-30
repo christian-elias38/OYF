@@ -260,6 +260,15 @@ membershipRouter.patch(
             changedByUserId: req.user.id,
           });
         }
+        await writeAuditLog(conn, {
+          actorUserId: req.user.id,
+          actorRole: req.user.roles[0] || null,
+          action: willSubmit ? 'membership_application_submitted' : 'membership_application_updated',
+          entityType: 'org_application',
+          entityId: req.params.id,
+          req,
+          details: { from: existing.status, to: willSubmit ? 'submitted' : existing.status, fields: Object.keys(d) },
+        });
       });
     }
 
