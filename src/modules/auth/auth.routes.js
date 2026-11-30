@@ -5,6 +5,7 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { pool, withTransaction } from '../../config/db.js';
 import { requireAuth } from '../../middleware/auth.js';
+import { revokeUserSessions } from '../../middleware/session.js';
 import { asyncHandler, validateBody } from '../../middleware/validate.js';
 import { writeAuditLog } from '../../utils/audit.js';
 import {
@@ -186,34 +187,60 @@ authRouter.post(
     if (!pendingId) throw unauthorized('No MFA verification pending');
 
     const [rows] = await pool.query(
-      'SELECT id, mfa_enabled, mfa_secret_enc, primary_office_id, status FROM users WHERE id = ?',
+      `SELECT id, mfa_enabled, mfa_secret_enc, primary_office_id, status, failed_login_count, locked_until
+       FROM users WHERE id = ?`,
       [pendingId]
     );
     if (!rows.length || rows[0].status !== 'active' || !rows[0].mfa_enabled || !rows[0].mfa_secret_enc) {
+      await req.destroySession();
       throw unauthorized('MFA verification invalid');
     }
-    const secret = decryptSecret(rows[0].mfa_secret_enc);
+    const user = rows[0];
+    if (user.locked_until && new Date(user.locked_until) > new Date()) {
+      await req.destroySession();
+      throw new AppError(423, 'ACCOUNT_LOCKED', 'Account is temporarily locked. Try again later or contact an administrator.');
+    }
+
+    const secret = decryptSecret(user.mfa_secret_enc);
     if (!verifyTotp(secret, req.body.code)) {
+      const nextCount = Number(user.failed_login_count || 0) + 1;
+      const shouldLock = nextCount >= 5;
+      await pool.execute(
+        `UPDATE users
+         SET failed_login_count = ?,
+             locked_until = ${shouldLock ? 'DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 15 MINUTE)' : 'NULL'}
+         WHERE id = ?`,
+        [nextCount, user.id]
+      );
+      if (shouldLock) {
+        await req.destroySession();
+      }
       await writeAuditLog(pool, {
         actorUserId: pendingId,
         action: 'mfa_failed',
         entityType: 'user',
         entityId: pendingId,
+        officeId: user.primary_office_id,
         req,
+        details: { locked: shouldLock },
       });
+      if (shouldLock) {
+        throw new AppError(423, 'ACCOUNT_LOCKED', 'Account is temporarily locked due to failed MFA attempts.');
+      }
       throw unauthorized('Invalid authenticator code');
     }
 
-    await req.regenerateSession({ userId: rows[0].id, mfaVerified: true });
+    await pool.execute('UPDATE users SET failed_login_count = 0, locked_until = NULL WHERE id = ?', [user.id]);
+    await req.regenerateSession({ userId: user.id, mfaVerified: true });
     await writeAuditLog(pool, {
-      actorUserId: rows[0].id,
+      actorUserId: user.id,
       action: 'login_mfa',
       entityType: 'user',
-      entityId: rows[0].id,
-      officeId: rows[0].primary_office_id,
+      entityId: user.id,
+      officeId: user.primary_office_id,
       req,
     });
-    const profile = await buildUserPayload(rows[0].id);
+    const profile = await buildUserPayload(user.id);
     res.json({ user: profile });
   })
 );
@@ -231,6 +258,24 @@ authRouter.post(
         req,
       });
     }
+    await req.destroySession();
+    res.json({ ok: true });
+  })
+);
+
+authRouter.post(
+  '/auth/logout-all',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    await revokeUserSessions(req.user.id);
+    await writeAuditLog(pool, {
+      actorUserId: req.user.id,
+      actorRole: req.user.roles[0] || null,
+      action: 'logout_all',
+      entityType: 'user',
+      entityId: req.user.id,
+      req,
+    });
     await req.destroySession();
     res.json({ ok: true });
   })
@@ -443,6 +488,7 @@ authRouter.post(
         [hash, tokens[0].user_id]
       );
       await conn.execute('UPDATE account_tokens SET used_at = UTC_TIMESTAMP(3) WHERE id = ?', [tokens[0].id]);
+      await revokeUserSessions(tokens[0].user_id, null, conn);
       await writeAuditLog(conn, {
         actorUserId: tokens[0].user_id,
         action: 'password_reset_completed',
@@ -470,6 +516,7 @@ authRouter.post(
       hash,
       req.user.id,
     ]);
+    await revokeUserSessions(req.user.id, req.sessionId);
     await writeAuditLog(pool, {
       actorUserId: req.user.id,
       actorRole: req.user.roles[0] || null,

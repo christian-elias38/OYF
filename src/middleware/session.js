@@ -78,10 +78,11 @@ export async function sessionMiddleware(req, res, next) {
       const id = req.sessionId || randomToken(32);
       const expires = Math.floor(Date.now() / 1000) + env.sessionTtlSeconds;
       const json = JSON.stringify(data);
+      const userId = data?.userId ?? data?.mfaPendingUserId ?? null;
       await pool.execute(
-        `INSERT INTO sessions (session_id, expires, data) VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE expires = VALUES(expires), data = VALUES(data)`,
-        [id, expires, json]
+        `INSERT INTO sessions (session_id, user_id, expires, data) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE user_id = VALUES(user_id), expires = VALUES(expires), data = VALUES(data)`,
+        [id, userId, expires, json]
       );
       req.sessionId = id;
       req.session = data;
@@ -108,5 +109,14 @@ export async function sessionMiddleware(req, res, next) {
     return next();
   } catch (err) {
     return next(err);
+  }
+}
+
+export async function revokeUserSessions(userId, exceptSessionId = null, executor = pool) {
+  if (!userId) return;
+  if (exceptSessionId) {
+    await executor.execute('DELETE FROM sessions WHERE user_id = ? AND session_id <> ?', [userId, exceptSessionId]);
+  } else {
+    await executor.execute('DELETE FROM sessions WHERE user_id = ?', [userId]);
   }
 }
