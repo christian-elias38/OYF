@@ -220,6 +220,14 @@ reportingRouter.post(
         [d.period_type, nextVer, d.name, JSON.stringify(d.definition), d.effective_from ?? null, req.user.id]
       );
 
+      if (d.indicators.length) {
+        const indIds = [...new Set(d.indicators.map((i) => i.indicator_id))];
+        const [indRows] = await conn.query("SELECT id FROM indicators WHERE id IN (?) AND status = 'approved'", [indIds]);
+        if (indRows.length !== indIds.length) {
+          throw badRequest('INVALID_INDICATORS', 'All template indicators must exist and be approved');
+        }
+      }
+
       for (const item of d.indicators) {
         await conn.execute(
           `INSERT INTO template_indicators (template_id, indicator_id, sort_order, is_required)
@@ -965,10 +973,42 @@ reportingRouter.get(
   requirePermission('dashboard:view_regional'),
   asyncHandler(async (req, res) => {
     const periodId = req.query.period_id ? Number(req.query.period_id) : null;
+    const allowedOffices = await getAccessibleOfficeIds(pool, req.user, 'dashboard:view_regional');
+    if (allowedOffices !== null && !allowedOffices.length) {
+      return res.json({
+        report_compliance: [],
+        approved_indicator_totals: [],
+        participation: { unique_people_reached: 0, total_attendances: 0 },
+        graduate_outcomes: [],
+      });
+    }
+
+    const repWhere = [];
+    const repParams = [];
+    if (periodId) {
+      repWhere.push('period_id = ?');
+      repParams.push(periodId);
+    }
+    if (allowedOffices !== null) {
+      repWhere.push('office_id IN (?)');
+      repParams.push(allowedOffices);
+    }
+
     const [reportCompliance] = await pool.query(
-      `SELECT status, COUNT(*) AS count FROM reports ${periodId ? 'WHERE period_id = ?' : ''} GROUP BY status`,
-      periodId ? [periodId] : []
+      `SELECT status, COUNT(*) AS count FROM reports ${repWhere.length ? `WHERE ${repWhere.join(' AND ')}` : ''} GROUP BY status`,
+      repParams
     );
+
+    const indWhere = ["r.status IN ('approved', 'locked')"];
+    const indParams = [];
+    if (periodId) {
+      indWhere.push('r.period_id = ?');
+      indParams.push(periodId);
+    }
+    if (allowedOffices !== null) {
+      indWhere.push('r.office_id IN (?)');
+      indParams.push(allowedOffices);
+    }
 
     const [indicators] = await pool.query(
       `SELECT i.code, i.name_en, i.count_basis, i.aggregation,
@@ -977,21 +1017,27 @@ reportingRouter.get(
        FROM report_indicator_values riv
        JOIN reports r ON r.id = riv.report_id AND r.current_revision_no = riv.revision_no
        JOIN indicators i ON i.id = riv.indicator_id
-       WHERE r.status IN ('approved', 'locked') ${periodId ? 'AND r.period_id = ?' : ''}
+       WHERE ${indWhere.join(' AND ')}
        GROUP BY i.id, i.code, i.name_en, i.count_basis, i.aggregation`,
-      periodId ? [periodId] : []
+      indParams
     );
 
     const [reach] = await pool.query(
       `SELECT COUNT(DISTINCT profile_id) AS unique_people_reached,
               COALESCE(SUM(headcount), 0) AS total_attendances
-       FROM activity_participations`
+       FROM activity_participations
+       ${allowedOffices !== null ? 'WHERE office_id IN (?)' : ''}`,
+      allowedOffices !== null ? [allowedOffices] : []
     );
 
     const [outcomes] = await pool.query(
-      `SELECT outcome_type, verified, COUNT(*) AS count
-       FROM graduate_outcomes
-       GROUP BY outcome_type, verified`
+      `SELECT go.outcome_type, go.verified, COUNT(*) AS count
+       FROM graduate_outcomes go
+       JOIN graduate_registrations gr ON gr.id = go.graduate_registration_id
+       JOIN profiles p ON p.id = gr.profile_id
+       ${allowedOffices !== null ? 'WHERE p.registered_office_id IN (?)' : ''}
+       GROUP BY go.outcome_type, go.verified`,
+      allowedOffices !== null ? [allowedOffices] : []
     );
 
     res.json({
@@ -1008,6 +1054,20 @@ reportingRouter.get(
   requirePermission('export:run'),
   asyncHandler(async (req, res) => {
     const periodId = req.query.period_id ? Number(req.query.period_id) : null;
+    const allowedOffices = await getAccessibleOfficeIds(pool, req.user, 'export:run');
+    if (allowedOffices !== null && !allowedOffices.length) {
+      return res.json({ rows: [] });
+    }
+    const where = [];
+    const params = [];
+    if (periodId) {
+      where.push('r.period_id = ?');
+      params.push(periodId);
+    }
+    if (allowedOffices !== null) {
+      where.push('r.office_id IN (?)');
+      params.push(allowedOffices);
+    }
     const [rows] = await pool.query(
       `SELECT r.reference_no, o.code AS office_code, o.name AS office_name,
               rp.label AS period_label, rp.period_type, r.status, r.current_revision_no,
@@ -1017,9 +1077,9 @@ reportingRouter.get(
        JOIN reporting_periods rp ON rp.id = r.period_id
        JOIN report_indicator_values riv ON riv.report_id = r.id AND riv.revision_no = r.current_revision_no
        JOIN indicators i ON i.id = riv.indicator_id
-       ${periodId ? 'WHERE r.period_id = ?' : ''}
+       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
        ORDER BY r.id, i.code`,
-      periodId ? [periodId] : []
+      params
     );
 
     await writeAuditLog(pool, {

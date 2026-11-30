@@ -103,7 +103,19 @@ locationsRouter.post(
       throw badRequest('PARENT_REQUIRED', `${data.level} requires a parent_id`);
     }
     if (data.parent_id) {
-      await getLocationOrFail(data.parent_id);
+      const parent = await getLocationOrFail(data.parent_id);
+      const allowedParents = {
+        zone: ['region'],
+        city_admin: ['region'],
+        woreda: ['zone', 'city_admin'],
+        kebele: ['woreda'],
+      };
+      if (!allowedParents[data.level]?.includes(parent.level)) {
+        throw badRequest(
+          'INVALID_LOCATION_HIERARCHY',
+          `Level ${data.level} cannot have parent level ${parent.level}`
+        );
+      }
     }
 
     try {
@@ -215,6 +227,11 @@ locationsRouter.post(
   validateBody(createOfficeSchema),
   asyncHandler(async (req, res) => {
     const d = req.body;
+    if (d.location_id) await getLocationOrFail(d.location_id);
+    if (d.parent_office_id) {
+      const [p] = await pool.query('SELECT id FROM offices WHERE id = ?', [d.parent_office_id]);
+      if (!p.length) throw badRequest('INVALID_PARENT_OFFICE', 'Parent office not found');
+    }
     try {
       const [result] = await pool.execute(
         `INSERT INTO offices (code, name, office_type, location_id, parent_office_id, status)
@@ -247,6 +264,14 @@ locationsRouter.patch(
   asyncHandler(async (req, res) => {
     const [existing] = await pool.query('SELECT * FROM offices WHERE id = ?', [req.params.id]);
     if (!existing.length) throw notFound('Office not found');
+    if (req.body.location_id) await getLocationOrFail(req.body.location_id);
+    if (req.body.parent_office_id) {
+      if (Number(req.body.parent_office_id) === Number(req.params.id)) {
+        throw badRequest('INVALID_PARENT_OFFICE', 'Office cannot be its own parent');
+      }
+      const [p] = await pool.query('SELECT id FROM offices WHERE id = ?', [req.body.parent_office_id]);
+      if (!p.length) throw badRequest('INVALID_PARENT_OFFICE', 'Parent office not found');
+    }
     const updates = [];
     const params = [];
     for (const key of ['name', 'office_type', 'location_id', 'parent_office_id', 'status']) {
@@ -278,7 +303,43 @@ locationsRouter.get(
   '/offices/mine',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const [rows] = await pool.query("SELECT id, code, name, office_type, location_id FROM offices WHERE status = 'active'");
-    res.json({ offices: rows });
+    const hasGlobal =
+      req.user.roles.includes('org_admin') ||
+      req.user.roleAssignments.some((a) => a.officeId == null && a.scopeLocationId == null && a.roleCode !== 'youth_participant');
+
+    if (hasGlobal) {
+      const [rows] = await pool.query(
+        "SELECT id, code, name, office_type, location_id FROM offices WHERE status = 'active' ORDER BY office_type, name"
+      );
+      return res.json({ offices: rows });
+    }
+
+    const officeIds = new Set();
+    const locationRoots = [];
+    if (req.user.primary_office_id) officeIds.add(Number(req.user.primary_office_id));
+    for (const a of req.user.roleAssignments) {
+      if (a.officeId != null) officeIds.add(Number(a.officeId));
+      if (a.scopeLocationId != null) locationRoots.push(Number(a.scopeLocationId));
+    }
+
+    if (locationRoots.length > 0) {
+      const [locOffices] = await pool.query(
+        `WITH RECURSIVE loc_tree AS (
+           SELECT id FROM locations WHERE id IN (?)
+           UNION ALL
+           SELECT l.id FROM locations l JOIN loc_tree t ON l.parent_id = t.id
+         )
+         SELECT id FROM offices WHERE status = 'active' AND location_id IN (SELECT id FROM loc_tree)`,
+        [locationRoots]
+      );
+      for (const r of locOffices) officeIds.add(Number(r.id));
+    }
+
+    if (!officeIds.size) return res.json({ offices: [] });
+    const [rows] = await pool.query(
+      "SELECT id, code, name, office_type, location_id FROM offices WHERE status = 'active' AND id IN (?) ORDER BY office_type, name",
+      [[...officeIds]]
+    );
+    return res.json({ offices: rows });
   })
 );

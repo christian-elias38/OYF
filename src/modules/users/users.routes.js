@@ -3,7 +3,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { pool, withTransaction } from '../../config/db.js';
 import { requirePermission } from '../../middleware/auth.js';
-import { asyncHandler, validateBody, validateParams } from '../../middleware/validate.js';
+import { revokeUserSessions } from '../../middleware/session.js';
+import { asyncHandler, validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
 import { writeAuditLog } from '../../utils/audit.js';
 import { randomToken, sha256 } from '../../utils/crypto.js';
 import { badRequest, conflict, notFound } from '../../utils/errors.js';
@@ -56,17 +57,59 @@ const statusSchema = z.object({
   reason: z.string().trim().min(3).max(255).optional(),
 });
 
+const listUsersQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+  status: z.enum(['invited', 'active', 'locked', 'disabled']).optional(),
+  user_type: z.enum(['staff', 'participant']).optional(),
+  q: z.string().trim().max(100).optional(),
+});
+
+async function assertOfficesAndLocationsExist(conn, officeIds, locationIds) {
+  const uniqueOffices = [...new Set(officeIds.filter((id) => id != null))];
+  if (uniqueOffices.length) {
+    const [oRows] = await conn.query('SELECT id FROM offices WHERE id IN (?)', [uniqueOffices]);
+    if (oRows.length !== uniqueOffices.length) {
+      throw badRequest('INVALID_OFFICE', 'One or more referenced office_id values do not exist');
+    }
+  }
+  const uniqueLocs = [...new Set(locationIds.filter((id) => id != null))];
+  if (uniqueLocs.length) {
+    const [lRows] = await conn.query('SELECT id FROM locations WHERE id IN (?)', [uniqueLocs]);
+    if (lRows.length !== uniqueLocs.length) {
+      throw badRequest('INVALID_LOCATION', 'One or more referenced scope_location_id values do not exist');
+    }
+  }
+}
+
 usersRouter.get(
   '/users',
   requirePermission('user:manage'),
+  validateQuery(listUsersQuerySchema),
   asyncHandler(async (req, res) => {
-    const limit = Math.min(Number(req.query.limit || 50), 200);
-    const offset = Math.max(Number(req.query.offset || 0), 0);
+    const { limit, offset, status, user_type, q } = req.validatedQuery;
+    const where = [];
+    const params = [];
+    if (status) {
+      where.push('status = ?');
+      params.push(status);
+    }
+    if (user_type) {
+      where.push('user_type = ?');
+      params.push(user_type);
+    }
+    if (q) {
+      const like = `%${q}%`;
+      where.push('(login_id LIKE ? OR full_name LIKE ? OR email LIKE ?)');
+      params.push(like, like, like);
+    }
     const [users] = await pool.query(
       `SELECT id, user_uuid, user_type, login_id, email, phone, full_name, preferred_language,
               status, mfa_enabled, primary_office_id, last_login_at, created_at
-       FROM users ORDER BY id DESC LIMIT ? OFFSET ?`,
-      [limit, offset]
+       FROM users
+       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+       ORDER BY id DESC LIMIT ? OFFSET ?`,
+      [...params, limit, offset]
     );
     const userIds = users.map((u) => u.id);
     let rolesByUser = new Map();
@@ -123,6 +166,11 @@ usersRouter.post(
       for (const r of d.roles) {
         if (!roleMap.has(r.role_code)) throw badRequest('UNKNOWN_ROLE', `Unknown role: ${r.role_code}`);
       }
+      await assertOfficesAndLocationsExist(
+        conn,
+        [d.primary_office_id, ...d.roles.map((r) => r.office_id)],
+        d.roles.map((r) => r.scope_location_id)
+      );
 
       const [uRes] = await conn.execute(
         `INSERT INTO users (user_uuid, user_type, login_id, email, phone, full_name, preferred_language,
@@ -187,6 +235,7 @@ usersRouter.post(
     if (!u.length) throw notFound('User not found');
     const [roles] = await pool.query('SELECT id FROM roles WHERE code = ?', [req.body.role_code]);
     if (!roles.length) throw badRequest('UNKNOWN_ROLE', `Unknown role: ${req.body.role_code}`);
+    await assertOfficesAndLocationsExist(pool, [req.body.office_id], [req.body.scope_location_id]);
 
     const [ins] = await pool.execute(
       `INSERT INTO user_roles (user_id, role_id, office_id, scope_location_id, granted_by)
@@ -304,6 +353,9 @@ usersRouter.patch(
        WHERE id = ?`,
       [req.body.status, req.body.status, req.body.status, req.params.id]
     );
+    if (req.body.status !== 'active') {
+      await revokeUserSessions(req.params.id);
+    }
     await writeAuditLog(pool, {
       actorUserId: req.user.id,
       actorRole: req.user.roles[0] || null,
@@ -326,6 +378,7 @@ usersRouter.post(
       req.params.id,
     ]);
     if (!upd.affectedRows) throw notFound('User not found');
+    await revokeUserSessions(req.params.id);
     await writeAuditLog(pool, {
       actorUserId: req.user.id,
       actorRole: req.user.roles[0] || null,
@@ -335,5 +388,59 @@ usersRouter.post(
       req,
     });
     res.json({ ok: true });
+  })
+);
+
+usersRouter.post(
+  '/users/:id/sessions/revoke',
+  requirePermission('user:manage'),
+  validateParams(idParam),
+  asyncHandler(async (req, res) => {
+    const [u] = await pool.query('SELECT id FROM users WHERE id = ?', [req.params.id]);
+    if (!u.length) throw notFound('User not found');
+    await revokeUserSessions(req.params.id);
+    await writeAuditLog(pool, {
+      actorUserId: req.user.id,
+      actorRole: req.user.roles[0] || null,
+      action: 'user_sessions_revoked',
+      entityType: 'user',
+      entityId: req.params.id,
+      req,
+    });
+    res.json({ ok: true });
+  })
+);
+
+usersRouter.post(
+  '/users/:id/reissue-activation',
+  requirePermission('user:manage'),
+  validateParams(idParam),
+  asyncHandler(async (req, res) => {
+    const [u] = await pool.query('SELECT id, status FROM users WHERE id = ?', [req.params.id]);
+    if (!u.length) throw notFound('User not found');
+    if (u[0].status !== 'invited') {
+      throw badRequest('USER_NOT_INVITED', 'Activation token can only be reissued for invited accounts');
+    }
+    const rawToken = randomToken(32);
+    await withTransaction(async (conn) => {
+      await conn.execute(
+        "UPDATE account_tokens SET used_at = UTC_TIMESTAMP(3) WHERE user_id = ? AND purpose = 'activation' AND used_at IS NULL",
+        [req.params.id]
+      );
+      await conn.execute(
+        `INSERT INTO account_tokens (user_id, purpose, token_hash, expires_at, created_by)
+         VALUES (?, 'activation', ?, DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 72 HOUR), ?)`,
+        [req.params.id, sha256(rawToken), req.user.id]
+      );
+      await writeAuditLog(conn, {
+        actorUserId: req.user.id,
+        actorRole: req.user.roles[0] || null,
+        action: 'activation_token_reissued',
+        entityType: 'user',
+        entityId: req.params.id,
+        req,
+      });
+    });
+    res.status(201).json({ user_id: req.params.id, activation_token: rawToken });
   })
 );

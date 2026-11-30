@@ -150,6 +150,10 @@ cmsRouter.post(
   asyncHandler(async (req, res) => {
     const d = req.body;
     const created = await withTransaction(async (conn) => {
+      if (d.attachment_file_id) {
+        const [fRows] = await conn.query('SELECT id FROM files WHERE id = ? AND deleted_at IS NULL', [d.attachment_file_id]);
+        if (!fRows.length) throw badRequest('INVALID_FILE', 'attachment_file_id does not exist');
+      }
       let itemId;
       try {
         const [ins] = await conn.execute(

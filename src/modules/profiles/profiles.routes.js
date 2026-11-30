@@ -204,13 +204,17 @@ profilesRouter.post(
     }
 
     const parsedBirth = normalizeCalendarDate(d.birth_date_entered, d.birth_calendar, 'birth_date_entered');
-    if (parsedBirth.age < 10 || parsedBirth.age > 65) {
-      throw badRequest('INVALID_BIRTH_DATE', 'Age at registration is outside the accepted range (10-65)');
+    if (parsedBirth.age < 18 || parsedBirth.age > 35) {
+      throw badRequest('AGE_NOT_ELIGIBLE', 'Age at registration must be 18 to 35 years inclusive');
     }
 
     const officeId = d.assisted?.office_id ?? d.registered_office_id ?? req.user?.primary_office_id ?? null;
-    if (d.source === 'assisted' && !officeId) {
-      throw badRequest('OFFICE_REQUIRED', 'Assisted registration requires an office_id');
+    if (d.source === 'assisted') {
+      if (!officeId) throw badRequest('OFFICE_REQUIRED', 'Assisted registration requires an office_id');
+      const allowed = await getAccessibleOfficeIds(pool, req.user, 'profile:create_assisted');
+      if (allowed !== null && !allowed.includes(Number(officeId))) {
+        throw forbidden('Cannot create assisted registration for an office outside your scope');
+      }
     }
 
     const rawActivationCode = d.source === 'assisted' && d.assisted?.issue_activation_code ? randomToken(16) : null;
@@ -369,8 +373,18 @@ profilesRouter.post(
         changedByUserId: req.user?.id ?? null,
       });
 
-      if (d.draft_id && req.user) {
-        await conn.execute('DELETE FROM drafts WHERE id = ? AND user_id = ?', [d.draft_id, req.user.id]);
+      if (d.draft_id) {
+        if (req.user) {
+          await conn.execute('DELETE FROM drafts WHERE id = ? AND user_id = ?', [d.draft_id, req.user.id]);
+        } else {
+          const resumeToken = req.get('X-Resume-Token');
+          if (resumeToken) {
+            await conn.execute('DELETE FROM drafts WHERE id = ? AND resume_token_hash = ?', [
+              d.draft_id,
+              sha256(String(resumeToken).trim()),
+            ]);
+          }
+        }
       }
 
       await writeAuditLog(conn, {
@@ -509,6 +523,118 @@ profilesRouter.patch(
   })
 );
 
+const correctionRequestSchema = z.object({
+  reason: z.string().trim().min(5).max(500),
+  requested_changes: z.record(z.any()),
+});
+
+profilesRouter.post(
+  '/profiles/me/correction-request',
+  requirePermission('profile:write_own'),
+  validateBody(correctionRequestSchema),
+  asyncHandler(async (req, res) => {
+    if (!req.user.profile_id) throw notFound('No youth profile linked to your account');
+    const profileId = req.user.profile_id;
+    await withTransaction(async (conn) => {
+      await conn.execute(
+        `INSERT INTO profile_history (profile_id, changed_by_user_id, change_type, changes, reason)
+         VALUES (?, ?, 'correction_requested', ?, ?)`,
+        [profileId, req.user.id, JSON.stringify(req.body.requested_changes), req.body.reason]
+      );
+      await writeAuditLog(conn, {
+        actorUserId: req.user.id,
+        actorRole: req.user.roles[0] || null,
+        action: 'profile_correction_requested',
+        entityType: 'profile',
+        entityId: profileId,
+        req,
+      });
+    });
+    res.status(201).json({ ok: true, profile_id: profileId });
+  })
+);
+
+const applyCorrectionSchema = z.object({
+  full_name: z.string().trim().min(2).max(190).optional(),
+  additional_name: z.string().trim().max(190).nullable().optional(),
+  birth_date_entered: z.string().trim().min(8).max(20).optional(),
+  birth_calendar: z.enum(['ethiopian', 'gregorian']).optional(),
+  sex: z.enum(['female', 'male', 'prefer_not_to_say']).nullable().optional(),
+  reason: z.string().trim().min(5).max(500),
+});
+
+profilesRouter.patch(
+  '/profiles/:id/correction',
+  requirePermission('profile:review'),
+  validateParams(idParam),
+  validateBody(applyCorrectionSchema),
+  asyncHandler(async (req, res) => {
+    const [rows] = await pool.query('SELECT * FROM profiles WHERE id = ? AND deleted_at IS NULL', [req.params.id]);
+    if (!rows.length) throw notFound('Profile not found');
+    const existing = rows[0];
+    const allowed = await getAccessibleOfficeIds(pool, req.user, 'profile:review');
+    if (allowed !== null && existing.registered_office_id && !allowed.includes(Number(existing.registered_office_id))) {
+      throw forbidden('Profile is outside your office/regional scope');
+    }
+
+    const d = req.body;
+    const sets = [];
+    const params = [];
+    const diff = {};
+
+    if (d.full_name !== undefined) {
+      sets.push('full_name = ?');
+      params.push(d.full_name);
+      diff.full_name = { from: existing.full_name, to: d.full_name };
+    }
+    if (d.additional_name !== undefined) {
+      sets.push('additional_name = ?');
+      params.push(d.additional_name);
+      diff.additional_name = { from: existing.additional_name, to: d.additional_name };
+    }
+    if (d.sex !== undefined) {
+      sets.push('sex = ?');
+      params.push(d.sex);
+      diff.sex = { from: existing.sex, to: d.sex };
+    }
+    if (d.birth_date_entered || d.birth_calendar) {
+      const cal = d.birth_calendar || existing.birth_calendar;
+      const ent = d.birth_date_entered || existing.birth_date_entered;
+      const parsed = normalizeCalendarDate(ent, cal, 'birth_date_entered');
+      if (parsed.age < 18 || parsed.age > 35) {
+        throw badRequest('AGE_NOT_ELIGIBLE', 'Age at registration must be 18 to 35 years inclusive');
+      }
+      sets.push('birth_date = ?, birth_calendar = ?, birth_date_entered = ?, age_at_registration = ?');
+      params.push(parsed.gregorian, parsed.calendar, parsed.entered, parsed.age);
+      diff.birth_date = { from: existing.birth_date_entered, to: parsed.entered, calendar: parsed.calendar };
+    }
+
+    if (!sets.length) throw badRequest('NO_CHANGES', 'Provide at least one field to correct');
+
+    await withTransaction(async (conn) => {
+      params.push(req.params.id);
+      await conn.execute(`UPDATE profiles SET ${sets.join(', ')} WHERE id = ?`, params);
+      await conn.execute(
+        `INSERT INTO profile_history (profile_id, changed_by_user_id, change_type, changes, reason)
+         VALUES (?, ?, 'correction_applied', ?, ?)`,
+        [req.params.id, req.user.id, JSON.stringify(diff), d.reason]
+      );
+      await writeAuditLog(conn, {
+        actorUserId: req.user.id,
+        actorRole: req.user.roles[0] || null,
+        action: 'profile_correction_applied',
+        entityType: 'profile',
+        entityId: req.params.id,
+        officeId: existing.registered_office_id,
+        req,
+      });
+    });
+
+    const profile = await fetchFullProfile(req.params.id);
+    res.json({ profile });
+  })
+);
+
 profilesRouter.get(
   '/profiles',
   requireAuth,
@@ -591,6 +717,10 @@ profilesRouter.patch(
       req.params.id,
     ]);
     if (!rows.length) throw notFound('Profile not found');
+    const allowed = await getAccessibleOfficeIds(pool, req.user, 'profile:review');
+    if (allowed !== null && rows[0].registered_office_id && !allowed.includes(Number(rows[0].registered_office_id))) {
+      throw forbidden('Profile is outside your office/regional scope');
+    }
     const prevStatus = rows[0].review_status;
 
     await withTransaction(async (conn) => {
@@ -635,6 +765,18 @@ profilesRouter.get(
   requirePermission('duplicate:review'),
   asyncHandler(async (req, res) => {
     const status = req.query.status ? String(req.query.status) : 'open';
+    const where = [];
+    const params = [];
+    if (status !== 'all') {
+      where.push('df.status = ?');
+      params.push(status);
+    }
+    const allowedOffices = await getAccessibleOfficeIds(pool, req.user, 'duplicate:review');
+    if (allowedOffices !== null) {
+      if (!allowedOffices.length) return res.json({ duplicates: [] });
+      where.push('(p1.registered_office_id IN (?) OR p2.registered_office_id IN (?))');
+      params.push(allowedOffices, allowedOffices);
+    }
     const [rows] = await pool.query(
       `SELECT df.*,
               p1.profile_code AS profile_code, p1.full_name AS profile_name, p1.birth_date AS profile_birth_date,
@@ -642,9 +784,9 @@ profilesRouter.get(
        FROM duplicate_flags df
        JOIN profiles p1 ON p1.id = df.profile_id
        JOIN profiles p2 ON p2.id = df.matched_profile_id
-       ${status === 'all' ? '' : 'WHERE df.status = ?'}
+       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
        ORDER BY df.created_at DESC LIMIT 200`,
-      status === 'all' ? [] : [status]
+      params
     );
     res.json({ duplicates: rows });
   })
@@ -656,8 +798,23 @@ profilesRouter.patch(
   validateParams(idParam),
   validateBody(resolveDuplicateSchema),
   asyncHandler(async (req, res) => {
-    const [rows] = await pool.query('SELECT * FROM duplicate_flags WHERE id = ?', [req.params.id]);
+    const [rows] = await pool.query(
+      `SELECT df.*, p1.registered_office_id AS office1, p2.registered_office_id AS office2
+       FROM duplicate_flags df
+       JOIN profiles p1 ON p1.id = df.profile_id
+       JOIN profiles p2 ON p2.id = df.matched_profile_id
+       WHERE df.id = ?`,
+      [req.params.id]
+    );
     if (!rows.length) throw notFound('Duplicate flag not found');
+    const allowedOffices = await getAccessibleOfficeIds(pool, req.user, 'duplicate:review');
+    if (
+      allowedOffices !== null &&
+      !allowedOffices.includes(Number(rows[0].office1)) &&
+      !allowedOffices.includes(Number(rows[0].office2))
+    ) {
+      throw forbidden('Duplicate flag is outside your office/regional scope');
+    }
 
     await pool.execute(
       `UPDATE duplicate_flags

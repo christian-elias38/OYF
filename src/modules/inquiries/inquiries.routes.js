@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool, withTransaction } from '../../config/db.js';
-import { requirePermission } from '../../middleware/auth.js';
+import { getAccessibleOfficeIds, requirePermission } from '../../middleware/auth.js';
 import { withIdempotency } from '../../middleware/idempotency.js';
 import { asyncHandler, validateBody, validateParams } from '../../middleware/validate.js';
 import { recordStatusHistory, writeAuditLog } from '../../utils/audit.js';
@@ -165,6 +165,12 @@ inquiriesRouter.get(
   asyncHandler(async (req, res) => {
     const where = [];
     const params = [];
+    const allowedOffices = await getAccessibleOfficeIds(pool, req.user, 'inquiry:handle');
+    if (allowedOffices !== null) {
+      if (!allowedOffices.length) return res.json({ inquiries: [] });
+      where.push('(routed_office_id IN (?) OR routed_office_id IS NULL)');
+      params.push(allowedOffices);
+    }
     if (req.query.status) {
       where.push('status = ?');
       params.push(String(req.query.status));

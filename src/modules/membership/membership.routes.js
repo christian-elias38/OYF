@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool, withTransaction } from '../../config/db.js';
-import { hasPermission, requireAuth, requirePermission } from '../../middleware/auth.js';
+import { getAccessibleOfficeIds, hasPermission, requireAuth, requirePermission } from '../../middleware/auth.js';
 import { withIdempotency } from '../../middleware/idempotency.js';
 import { asyncHandler, validateBody, validateParams } from '../../middleware/validate.js';
 import { recordStatusHistory, writeAuditLog } from '../../utils/audit.js';
@@ -144,9 +144,20 @@ membershipRouter.get(
     if (!canReview) {
       where.push('applicant_user_id = ?');
       params.push(req.user.id);
-    } else if (req.query.status) {
-      where.push('status = ?');
-      params.push(String(req.query.status));
+    } else {
+      const allowedOffices = await getAccessibleOfficeIds(pool, req.user, 'membership:review');
+      if (allowedOffices !== null && allowedOffices.length) {
+        const [oLocs] = await pool.query('SELECT DISTINCT location_id FROM offices WHERE id IN (?) AND location_id IS NOT NULL', [allowedOffices]);
+        const locIds = oLocs.map((r) => r.location_id);
+        if (locIds.length) {
+          where.push('(zone_city_id IN (?) OR woreda_id IN (?) OR kebele_id IN (?))');
+          params.push(locIds, locIds, locIds);
+        }
+      }
+      if (req.query.status) {
+        where.push('status = ?');
+        params.push(String(req.query.status));
+      }
     }
 
     const [rows] = await pool.query(
