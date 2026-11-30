@@ -195,6 +195,7 @@ describe('Forms 5-10, Private Files, Form 11 Reporting & CMS', () => {
       organization_name: 'Partner Org',
       country: 'Ethiopia',
       contact_name: 'Bona',
+      contact_email: 'partner@oyf.test',
       sector: 'Education',
       proposed_collaboration: 'Co-fund youth coding bootcamps in 6 zones.',
     });
