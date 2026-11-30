@@ -1,0 +1,426 @@
+-- 003_programs.sql : Forms 2-10 (graduates, CSO founders, volunteers, membership, events, inquiries, newsletter)
+
+-- ===== Form 2: Graduates and employment support =====
+CREATE TABLE graduate_registrations (
+  id                     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  reference_no           VARCHAR(30) NOT NULL,
+  profile_id             BIGINT UNSIGNED NOT NULL COMMENT 'One private youth profile linked to every module',
+  work_status            ENUM('not_working','employed','self_employed','student','other') NOT NULL,
+  support_wanted         JSON NOT NULL COMMENT 'job, training, internship, enterprise_support',
+  availability           VARCHAR(100) NULL,
+  seeking_work_months    SMALLINT UNSIGNED NULL,
+  preferred_locations    JSON NULL,
+  relocation_preference  ENUM('yes','no','maybe') NULL,
+  skills                 JSON NULL,
+  languages              JSON NULL,
+  experience_summary     TEXT NULL,
+  support_needs          TEXT NULL,
+  cv_file_id             BIGINT UNSIGNED NULL,
+  portfolio_url          VARCHAR(255) NULL,
+  referral_permission    TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'Explicit permission for identified employer referrals',
+  referral_permission_at DATETIME(3) NULL,
+  last_confirmed_status  VARCHAR(60) NULL,
+  last_confirmed_at      DATETIME(3) NULL,
+  review_status          ENUM('submitted','under_review','information_needed','verified','closed') NOT NULL DEFAULT 'submitted',
+  created_at             DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at             DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_grad_reference (reference_no),
+  UNIQUE KEY uq_grad_profile (profile_id),
+  KEY idx_grad_status (review_status),
+  CONSTRAINT fk_grad_profile FOREIGN KEY (profile_id) REFERENCES profiles (id),
+  CONSTRAINT fk_grad_cv FOREIGN KEY (cv_file_id) REFERENCES files (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE qualifications (
+  id                      BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  graduate_registration_id BIGINT UNSIGNED NOT NULL,
+  completed_level         ENUM('grade_12','tvet','diploma','bachelor','postgraduate_diploma','master',
+                               'professional_qualification','phd','other') NOT NULL,
+  level_other_text        VARCHAR(100) NULL,
+  institution_name        VARCHAR(190) NOT NULL,
+  institution_country     VARCHAR(80) NOT NULL,
+  institution_town_campus VARCHAR(150) NOT NULL,
+  completion_year_entered VARCHAR(10) NOT NULL,
+  completion_calendar     ENUM('ethiopian','gregorian') NOT NULL,
+  completion_year_gregorian SMALLINT UNSIGNED NOT NULL,
+  award_title             VARCHAR(190) NULL,
+  field_of_study          VARCHAR(190) NULL,
+  grade12_stream          ENUM('natural_science','social_science','not_applicable') NULL,
+  certificate_file_id     BIGINT UNSIGNED NULL,
+  verification_status     ENUM('unverified','requested','verified','rejected') NOT NULL DEFAULT 'unverified',
+  verified_by             BIGINT UNSIGNED NULL,
+  verified_at             DATETIME(3) NULL,
+  created_at              DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_qual_grad (graduate_registration_id),
+  CONSTRAINT fk_qual_grad FOREIGN KEY (graduate_registration_id) REFERENCES graduate_registrations (id) ON DELETE CASCADE,
+  CONSTRAINT fk_qual_file FOREIGN KEY (certificate_file_id) REFERENCES files (id),
+  CONSTRAINT fk_qual_verifier FOREIGN KEY (verified_by) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Referrals and verified outcomes are kept apart: a referral is NOT a placement.
+CREATE TABLE graduate_outcomes (
+  id                       BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  graduate_registration_id BIGINT UNSIGNED NOT NULL,
+  outcome_type             ENUM('referral','interview','training','placement','self_employment') NOT NULL,
+  organization_name        VARCHAR(190) NULL,
+  outcome_date             DATE NOT NULL,
+  verified                 TINYINT(1) NOT NULL DEFAULT 0,
+  verified_by              BIGINT UNSIGNED NULL,
+  verified_at              DATETIME(3) NULL,
+  recorded_by              BIGINT UNSIGNED NOT NULL,
+  notes                    VARCHAR(500) NULL,
+  created_at               DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_outcome_grad (graduate_registration_id),
+  KEY idx_outcome_type (outcome_type, verified, outcome_date),
+  CONSTRAINT fk_outcome_grad FOREIGN KEY (graduate_registration_id) REFERENCES graduate_registrations (id) ON DELETE CASCADE,
+  CONSTRAINT fk_outcome_verifier FOREIGN KEY (verified_by) REFERENCES users (id),
+  CONSTRAINT fk_outcome_recorder FOREIGN KEY (recorded_by) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Form 3: CSO founders support (guidance request, NOT legal registration) =====
+CREATE TABLE cso_applications (
+  id                       BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  reference_no             VARCHAR(30) NOT NULL,
+  lead_profile_id          BIGINT UNSIGNED NULL,
+  lead_name                VARCHAR(190) NOT NULL,
+  contact_method           VARCHAR(190) NOT NULL COMMENT 'Safe contact method chosen by the applicant',
+  language                 ENUM('om','en','am') NOT NULL,
+  head_office_zone_city_id BIGINT UNSIGNED NOT NULL,
+  head_office_woreda_id    BIGINT UNSIGNED NOT NULL,
+  head_office_kebele_id    BIGINT UNSIGNED NOT NULL,
+  operating_areas          JSON NOT NULL,
+  proposed_name            VARCHAR(190) NOT NULL,
+  alternative_name         VARCHAR(190) NULL,
+  organization_type        VARCHAR(80) NOT NULL,
+  current_stage            VARCHAR(80) NOT NULL,
+  problem_addressed        TEXT NOT NULL,
+  lawful_objectives        TEXT NOT NULL,
+  activities               TEXT NOT NULL,
+  beneficiaries            TEXT NOT NULL,
+  thematic_areas           JSON NOT NULL,
+  team_size                SMALLINT UNSIGNED NOT NULL,
+  support_requested        JSON NOT NULL COMMENT 'legal_orientation, bylaws, governance, registration_referral, planning, finance, fundraising',
+  capacity_needs           TEXT NULL,
+  already_registered       TINYINT(1) NOT NULL DEFAULT 0,
+  registration_authority   VARCHAR(190) NULL,
+  registration_number      VARCHAR(80) NULL,
+  registration_date        DATE NULL,
+  accuracy_declared        TINYINT(1) NOT NULL,
+  authority_declared       TINYINT(1) NOT NULL,
+  founders_informed_declared TINYINT(1) NOT NULL,
+  legal_guidance_version   VARCHAR(20) NULL COMMENT 'Version of the OYF-approved legal guidance shown to the applicant',
+  status                   ENUM('submitted','initial_review','information_needed','guidance_offered',
+                                'authority_referral','registration_recorded','closed') NOT NULL DEFAULT 'submitted',
+  assigned_user_id         BIGINT UNSIGNED NULL,
+  created_at               DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at               DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_cso_reference (reference_no),
+  KEY idx_cso_status (status),
+  CONSTRAINT fk_cso_lead FOREIGN KEY (lead_profile_id) REFERENCES profiles (id),
+  CONSTRAINT fk_cso_zone FOREIGN KEY (head_office_zone_city_id) REFERENCES locations (id),
+  CONSTRAINT fk_cso_woreda FOREIGN KEY (head_office_woreda_id) REFERENCES locations (id),
+  CONSTRAINT fk_cso_kebele FOREIGN KEY (head_office_kebele_id) REFERENCES locations (id),
+  CONSTRAINT fk_cso_assignee FOREIGN KEY (assigned_user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE cso_founders (
+  id                       BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  cso_application_id       BIGINT UNSIGNED NOT NULL,
+  profile_id               BIGINT UNSIGNED NULL,
+  full_name                VARCHAR(190) NOT NULL,
+  birth_date               DATE NOT NULL,
+  birth_calendar           ENUM('ethiopian','gregorian') NOT NULL,
+  age_eligible             TINYINT(1) NOT NULL,
+  general_location         VARCHAR(190) NOT NULL,
+  proposed_role            VARCHAR(100) NOT NULL,
+  participation_confirmed  TINYINT(1) NOT NULL DEFAULT 0,
+  created_at               DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_founders_app (cso_application_id),
+  CONSTRAINT fk_founders_app FOREIGN KEY (cso_application_id) REFERENCES cso_applications (id) ON DELETE CASCADE,
+  CONSTRAINT fk_founders_profile FOREIGN KEY (profile_id) REFERENCES profiles (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Form 4: Volunteers =====
+CREATE TABLE volunteer_seasons (
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  season        ENUM('summer','winter') NOT NULL,
+  year          SMALLINT UNSIGNED NOT NULL,
+  local_name_om VARCHAR(100) NULL,
+  local_name_en VARCHAR(100) NULL,
+  local_name_am VARCHAR(100) NULL,
+  starts_on     DATE NOT NULL COMMENT 'Actual OYF seasonal dates, supplied by OYF',
+  ends_on       DATE NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_season (season, year)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE volunteer_opportunities (
+  id                          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  code                        VARCHAR(30) NOT NULL,
+  title_om                    VARCHAR(190) NULL,
+  title_en                    VARCHAR(190) NOT NULL,
+  title_am                    VARCHAR(190) NULL,
+  description                 TEXT NULL,
+  season_id                   BIGINT UNSIGNED NULL,
+  location_id                 BIGINT UNSIGNED NULL,
+  role_eligibility            TEXT NULL,
+  requires_credentials        TINYINT(1) NOT NULL DEFAULT 0,
+  requires_emergency_contact  TINYINT(1) NOT NULL DEFAULT 0,
+  is_clinical_hazardous_or_emergency TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'Never auto-assigned from general registration',
+  starts_on                   DATE NULL,
+  ends_on                     DATE NULL,
+  capacity                    SMALLINT UNSIGNED NULL,
+  status                      ENUM('draft','open','closed','completed') NOT NULL DEFAULT 'draft',
+  created_at                  DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_opp_code (code),
+  CONSTRAINT fk_opp_season FOREIGN KEY (season_id) REFERENCES volunteer_seasons (id),
+  CONSTRAINT fk_opp_location FOREIGN KEY (location_id) REFERENCES locations (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE volunteer_registrations (
+  id                      BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  reference_no            VARCHAR(30) NOT NULL,
+  profile_id              BIGINT UNSIGNED NOT NULL,
+  season                  ENUM('summer','winter','both') NOT NULL,
+  interests               JSON NOT NULL,
+  opportunity_id          BIGINT UNSIGNED NULL,
+  available_from          DATE NOT NULL,
+  available_to            DATE NOT NULL,
+  available_days          JSON NOT NULL,
+  available_times         VARCHAR(100) NOT NULL,
+  max_hours_per_week      SMALLINT UNSIGNED NOT NULL,
+  preferred_location_id   BIGINT UNSIGNED NULL,
+  willing_to_travel       TINYINT(1) NULL,
+  skills                  TEXT NULL,
+  languages               JSON NULL,
+  previous_service        TEXT NULL,
+  support_needs           TEXT NULL,
+  credentials             TEXT NULL,
+  emergency_contact_name  VARCHAR(190) NULL COMMENT 'PRIVATE: only when a placement requires it',
+  emergency_contact_phone VARCHAR(30) NULL COMMENT 'PRIVATE',
+  photo_story_permission  TINYINT(1) NOT NULL DEFAULT 0,
+  status                  ENUM('registered','reviewed','selected','waitlisted','placement_accepted',
+                               'inducted','active','completed','withdrawn') NOT NULL DEFAULT 'registered',
+  created_at              DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at              DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_vol_reference (reference_no),
+  KEY idx_vol_profile (profile_id),
+  KEY idx_vol_status (status),
+  CONSTRAINT fk_vol_profile FOREIGN KEY (profile_id) REFERENCES profiles (id),
+  CONSTRAINT fk_vol_opp FOREIGN KEY (opportunity_id) REFERENCES volunteer_opportunities (id),
+  CONSTRAINT fk_vol_location FOREIGN KEY (preferred_location_id) REFERENCES locations (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE volunteer_placements (
+  id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  registration_id   BIGINT UNSIGNED NOT NULL,
+  opportunity_id    BIGINT UNSIGNED NOT NULL,
+  supervisor_user_id BIGINT UNSIGNED NOT NULL COMMENT 'Placements are always supervised',
+  starts_on         DATE NOT NULL,
+  ends_on           DATE NULL,
+  status            ENUM('offered','accepted','inducted','active','completed','withdrawn') NOT NULL DEFAULT 'offered',
+  created_at        DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_vp_reg (registration_id),
+  CONSTRAINT fk_vp_reg FOREIGN KEY (registration_id) REFERENCES volunteer_registrations (id),
+  CONSTRAINT fk_vp_opp FOREIGN KEY (opportunity_id) REFERENCES volunteer_opportunities (id),
+  CONSTRAINT fk_vp_supervisor FOREIGN KEY (supervisor_user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE volunteer_attendance (
+  id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  placement_id   BIGINT UNSIGNED NOT NULL,
+  service_date   DATE NOT NULL,
+  hours          DECIMAL(5,2) NOT NULL,
+  confirmed_by   BIGINT UNSIGNED NULL,
+  confirmed_at   DATETIME(3) NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_va_day (placement_id, service_date),
+  CONSTRAINT fk_va_placement FOREIGN KEY (placement_id) REFERENCES volunteer_placements (id) ON DELETE CASCADE,
+  CONSTRAINT fk_va_confirmer FOREIGN KEY (confirmed_by) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Certificates are issued only from CONFIRMED attendance and hours.
+CREATE TABLE volunteer_certificates (
+  id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  registration_id BIGINT UNSIGNED NOT NULL,
+  certificate_no  VARCHAR(40) NOT NULL,
+  verified_hours  DECIMAL(7,2) NOT NULL,
+  issued_by       BIGINT UNSIGNED NOT NULL,
+  issued_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_vc_number (certificate_no),
+  UNIQUE KEY uq_vc_reg (registration_id),
+  CONSTRAINT fk_vc_reg FOREIGN KEY (registration_id) REFERENCES volunteer_registrations (id),
+  CONSTRAINT fk_vc_issuer FOREIGN KEY (issued_by) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Form 5: Organizational membership =====
+CREATE TABLE org_applications (
+  id                      BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  reference_no            VARCHAR(30) NOT NULL,
+  applicant_user_id       BIGINT UNSIGNED NULL,
+  legal_name              VARCHAR(190) NOT NULL,
+  operating_name          VARCHAR(190) NULL,
+  membership_category     ENUM('full','associate') NOT NULL,
+  organization_type       VARCHAR(80) NOT NULL,
+  mission                 TEXT NOT NULL,
+  programs                TEXT NOT NULL,
+  zone_city_id            BIGINT UNSIGNED NOT NULL,
+  woreda_id               BIGINT UNSIGNED NULL,
+  kebele_id               BIGINT UNSIGNED NULL,
+  operating_areas         JSON NOT NULL,
+  contact_name            VARCHAR(190) NOT NULL,
+  contact_phone           VARCHAR(30) NULL,
+  contact_email           VARCHAR(190) NULL,
+  representative_name     VARCHAR(190) NOT NULL,
+  representative_role     VARCHAR(100) NOT NULL,
+  registration_authority  VARCHAR(190) NULL,
+  registration_number     VARCHAR(80) NULL,
+  registration_date       DATE NULL,
+  youth_participation     TEXT NULL,
+  support_needs           TEXT NULL,
+  accuracy_declared       TINYINT(1) NOT NULL DEFAULT 0,
+  obligations_declared    TINYINT(1) NOT NULL DEFAULT 0,
+  status                  ENUM('draft','submitted','reviewed','information_needed','approved','declined',
+                               'active','renewal_due','lapsed','withdrawn') NOT NULL DEFAULT 'draft',
+  decision_reason         VARCHAR(500) NULL,
+  decided_by              BIGINT UNSIGNED NULL,
+  decided_at              DATETIME(3) NULL,
+  valid_until             DATE NULL,
+  directory_status        ENUM('not_requested','requested','approved','withdrawn') NOT NULL DEFAULT 'not_requested',
+  directory_permission_at DATETIME(3) NULL COMMENT 'Public directory listing needs its own approval and permission',
+  created_at              DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at              DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_org_reference (reference_no),
+  KEY idx_org_status (status),
+  CONSTRAINT fk_org_applicant FOREIGN KEY (applicant_user_id) REFERENCES users (id),
+  CONSTRAINT fk_org_zone FOREIGN KEY (zone_city_id) REFERENCES locations (id),
+  CONSTRAINT fk_org_woreda FOREIGN KEY (woreda_id) REFERENCES locations (id),
+  CONSTRAINT fk_org_kebele FOREIGN KEY (kebele_id) REFERENCES locations (id),
+  CONSTRAINT fk_org_decider FOREIGN KEY (decided_by) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Form 6: Events and training =====
+CREATE TABLE events (
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  event_type       ENUM('event','training') NOT NULL,
+  title_om         VARCHAR(190) NULL,
+  title_en         VARCHAR(190) NOT NULL,
+  title_am         VARCHAR(190) NULL,
+  description      TEXT NULL,
+  starts_at        DATETIME(3) NOT NULL,
+  ends_at          DATETIME(3) NULL,
+  venue            VARCHAR(255) NULL,
+  eligibility_rules JSON NULL,
+  capacity         INT UNSIGNED NULL,
+  status           ENUM('draft','open','closed','completed','cancelled') NOT NULL DEFAULT 'draft',
+  created_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_events_start (status, starts_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE event_registrations (
+  id                    BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  reference_no          VARCHAR(30) NOT NULL,
+  event_id              BIGINT UNSIGNED NOT NULL,
+  profile_id            BIGINT UNSIGNED NULL,
+  contact_name          VARCHAR(190) NULL,
+  contact_method        VARCHAR(190) NULL,
+  eligibility_responses JSON NULL,
+  accommodation_request TEXT NULL,
+  declaration_accepted  TINYINT(1) NOT NULL DEFAULT 0,
+  status                ENUM('submitted','accepted','waitlisted','declined','cancelled') NOT NULL DEFAULT 'submitted',
+  created_at            DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_er_reference (reference_no),
+  UNIQUE KEY uq_er_event_profile (event_id, profile_id),
+  CONSTRAINT fk_er_event FOREIGN KEY (event_id) REFERENCES events (id),
+  CONSTRAINT fk_er_profile FOREIGN KEY (profile_id) REFERENCES profiles (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Form 7: Partnership inquiries =====
+CREATE TABLE partnership_inquiries (
+  id                     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  reference_no           VARCHAR(30) NOT NULL,
+  organization_name      VARCHAR(190) NOT NULL,
+  country                VARCHAR(80) NOT NULL,
+  contact_name           VARCHAR(190) NOT NULL,
+  contact_email          VARCHAR(190) NULL,
+  contact_phone          VARCHAR(30) NULL,
+  sector                 VARCHAR(100) NOT NULL,
+  location_text          VARCHAR(190) NULL,
+  proposed_collaboration TEXT NOT NULL,
+  concept_note_file_id   BIGINT UNSIGNED NULL,
+  status                 ENUM('received','in_review','responded','closed') NOT NULL DEFAULT 'received',
+  assigned_user_id       BIGINT UNSIGNED NULL COMMENT 'Partnerships officer',
+  created_at             DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_pi_reference (reference_no),
+  CONSTRAINT fk_pi_file FOREIGN KEY (concept_note_file_id) REFERENCES files (id),
+  CONSTRAINT fk_pi_assignee FOREIGN KEY (assigned_user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Form 8: Inquiry and feedback =====
+CREATE TABLE inquiries (
+  id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  reference_no     VARCHAR(30) NOT NULL,
+  topic            VARCHAR(100) NOT NULL,
+  message          TEXT NOT NULL,
+  language         ENUM('om','en','am') NOT NULL,
+  reply_method     ENUM('email','phone','office_followup','none') NOT NULL DEFAULT 'none',
+  reply_contact    VARCHAR(190) NULL,
+  routed_office_id BIGINT UNSIGNED NULL,
+  status           ENUM('received','routed','in_progress','answered','closed') NOT NULL DEFAULT 'received',
+  assigned_user_id BIGINT UNSIGNED NULL,
+  created_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_inq_reference (reference_no),
+  KEY idx_inq_status (status, routed_office_id),
+  CONSTRAINT fk_inq_office FOREIGN KEY (routed_office_id) REFERENCES offices (id),
+  CONSTRAINT fk_inq_assignee FOREIGN KEY (assigned_user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Form 9: Privacy or accessibility request =====
+CREATE TABLE privacy_requests (
+  id                     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  reference_no           VARCHAR(30) NOT NULL,
+  request_type           ENUM('access','correction','deletion','objection','withdraw_consent','accessibility','other') NOT NULL,
+  description            TEXT NOT NULL,
+  contact_method         VARCHAR(190) NULL,
+  profile_id             BIGINT UNSIGNED NULL COMMENT 'Optional profile reference given by the requester',
+  identity_verified_at   DATETIME(3) NULL COMMENT 'Verify proportionately BEFORE disclosing any record',
+  identity_verified_by   BIGINT UNSIGNED NULL,
+  status                 ENUM('received','verifying_identity','in_progress','completed','declined') NOT NULL DEFAULT 'received',
+  assigned_user_id       BIGINT UNSIGNED NULL,
+  due_date               DATE NULL,
+  created_at             DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_pr_reference (reference_no),
+  CONSTRAINT fk_pr_profile FOREIGN KEY (profile_id) REFERENCES profiles (id),
+  CONSTRAINT fk_pr_verifier FOREIGN KEY (identity_verified_by) REFERENCES users (id),
+  CONSTRAINT fk_pr_assignee FOREIGN KEY (assigned_user_id) REFERENCES users (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===== Form 10: Newsletter (explicit opt-in only; registrants are NOT subscribed automatically) =====
+CREATE TABLE newsletter_subscriptions (
+  id                   BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  channel              ENUM('email','sms') NOT NULL,
+  contact_value        VARCHAR(190) NOT NULL,
+  language             ENUM('om','en','am') NOT NULL,
+  opted_in_at          DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  confirmed_at         DATETIME(3) NULL,
+  unsubscribed_at      DATETIME(3) NULL,
+  unsubscribe_token_hash CHAR(64) NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_news_contact (channel, contact_value),
+  UNIQUE KEY uq_news_token (unsubscribe_token_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
