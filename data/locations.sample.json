@@ -1,0 +1,65 @@
+[
+  {
+    "code": "REG-OR",
+    "parent_code": null,
+    "level": "region",
+    "name_om": "Oromiyaa",
+    "name_en": "Oromia",
+    "name_am": "ኦሮሚያ",
+    "status": "approved"
+  },
+  {
+    "code": "CITY-ADA",
+    "parent_code": "REG-OR",
+    "level": "city_admin",
+    "name_om": "Magaalaa Adaamaa",
+    "name_en": "Adama City Administration",
+    "name_am": "አዳማ ከተማ አስተዳደር",
+    "status": "approved"
+  },
+  {
+    "code": "WOR-ADA-01",
+    "parent_code": "CITY-ADA",
+    "level": "woreda",
+    "name_om": "Aanaa 1ffaa (Adaamaa)",
+    "name_en": "Adama Sub-City 1",
+    "name_am": "አዳማ ክፍለ ከተማ 1",
+    "status": "approved"
+  },
+  {
+    "code": "KEB-ADA-01-01",
+    "parent_code": "WOR-ADA-01",
+    "level": "kebele",
+    "name_om": "Ganda 01",
+    "name_en": "Kebele 01",
+    "name_am": "ቀበሌ 01",
+    "status": "approved"
+  },
+  {
+    "code": "ZONE-SHG",
+    "parent_code": "REG-OR",
+    "level": "zone",
+    "name_om": "Godina Shawaa Bahaa",
+    "name_en": "East Shewa Zone",
+    "name_am": "ምስራቅ ሸዋ ዞን",
+    "status": "approved"
+  },
+  {
+    "code": "WOR-LUM",
+    "parent_code": "ZONE-SHG",
+    "level": "woreda",
+    "name_om": "Aanaa Luumee",
+    "name_en": "Lume Woreda",
+    "name_am": "ሉሜ ወረዳ",
+    "status": "approved"
+  },
+  {
+    "code": "KEB-LUM-MOJ",
+    "parent_code": "WOR-LUM",
+    "level": "kebele",
+    "name_om": "Ganda Mojoo 01",
+    "name_en": "Mojo Kebele 01",
+    "name_am": "ሞጆ ቀበሌ 01",
+    "status": "approved"
+  }
+]

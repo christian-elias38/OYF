@@ -1,0 +1,21 @@
+[Unit]
+Description=OYF Backend API (Node.js)
+After=network.target mysql.service
+
+[Service]
+Type=simple
+User=oyf
+Group=oyf
+WorkingDirectory=/opt/oyf-backend
+EnvironmentFile=/opt/oyf-backend/.env
+ExecStart=/usr/bin/node /opt/oyf-backend/src/server.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/oyf/uploads /var/lib/oyf/backups
+
+[Install]
+WantedBy=multi-user.target
