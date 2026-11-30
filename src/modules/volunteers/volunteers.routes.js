@@ -212,11 +212,17 @@ volunteersRouter.post(
     const isStaff = hasPermission(req.user, 'profile:create_assisted') || hasPermission(req.user, 'volunteer:manage');
     const profileId = isStaff && d.profile_id ? d.profile_id : req.user.profile_id;
     if (!profileId) throw badRequest('PROFILE_REQUIRED', 'A linked youth profile is required');
+    if (d.available_from > d.available_to) {
+      throw badRequest('INVALID_DATE_RANGE', 'available_from must be on or before available_to');
+    }
 
     const result = await withTransaction(async (conn) => {
       if (d.opportunity_id) {
         const [opps] = await conn.query('SELECT * FROM volunteer_opportunities WHERE id = ?', [d.opportunity_id]);
         if (!opps.length) throw notFound('Opportunity not found');
+        if (opps[0].status !== 'open') {
+          throw badRequest('OPPORTUNITY_NOT_OPEN', 'This volunteer opportunity is not open for registration');
+        }
         if (opps[0].requires_credentials && !d.credentials) {
           throw badRequest('CREDENTIALS_REQUIRED', 'This opportunity requires credentials');
         }
@@ -481,15 +487,26 @@ volunteersRouter.post(
   })
 );
 
-// Certificates are issued ONLY from CONFIRMED attendance hours.
+// Certificates are issued ONLY after verified service completion and CONFIRMED attendance hours.
 volunteersRouter.post(
   '/volunteers/:id/certificate',
   requirePermission('volunteer:manage'),
   validateParams(idParam),
   asyncHandler(async (req, res) => {
     const cert = await withTransaction(async (conn) => {
-      const [reg] = await conn.query('SELECT id FROM volunteer_registrations WHERE id = ?', [req.params.id]);
+      const [reg] = await conn.query('SELECT id, status FROM volunteer_registrations WHERE id = ?', [req.params.id]);
       if (!reg.length) throw notFound('Volunteer registration not found');
+
+      const [completedPlacements] = await conn.query(
+        "SELECT id FROM volunteer_placements WHERE registration_id = ? AND status = 'completed'",
+        [req.params.id]
+      );
+      if (reg[0].status !== 'completed' && !completedPlacements.length) {
+        throw badRequest(
+          'SERVICE_NOT_COMPLETED',
+          'Certificates can only be issued after verified service completion'
+        );
+      }
 
       const [existingCert] = await conn.query('SELECT * FROM volunteer_certificates WHERE registration_id = ?', [
         req.params.id,
