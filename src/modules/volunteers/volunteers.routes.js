@@ -401,6 +401,15 @@ volunteersRouter.post(
         toStatus: 'withdrawn',
         changedByUserId: req.user.id,
       });
+      await writeAuditLog(conn, {
+        actorUserId: req.user.id,
+        actorRole: req.user.roles[0] || null,
+        action: 'volunteer_withdrawn',
+        entityType: 'volunteer_registration',
+        entityId: reg.id,
+        req,
+        details: { from: reg.status, to: 'withdrawn' },
+      });
     });
     res.json({ id: reg.id, status: 'withdrawn' });
   })
