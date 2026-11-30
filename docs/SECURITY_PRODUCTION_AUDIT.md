@@ -24,4 +24,15 @@
 
 1. **Backup Encryption (`scripts/backup.js`):** Currently `backup.js` creates `database.sql`, `uploads/`, and `manifest.json` (SHA-256 checksums) on disk. In production, encrypt the backup directory at rest (e.g., `tar` + `gpg`/`age` or encrypted volume) before off-site transfer, and run a staging restore drill with `node scripts/restore.js <dir> --confirm`.
 2. **Production Admin MFA:** Enable TOTP MFA on `admin@oyf.org.et` (`id=1`) and remove any non-production test accounts before go-live.
-3. **Retention & Cleanup:** Schedule periodic `POST /api/system/cleanup-expired` (or cron) to purge expired `sessions`, `drafts`, `idempotency_keys`, and unused expired `account_tokens`.
+## 3. Staging Verification Checklist
+- [ ] **MySQL Least-Privilege Permissions:** Grant `SELECT, INSERT, UPDATE, DELETE` on `oyf_database.*` to `oyf_app`.
+- [ ] **Audit Log Immutability:** Restrict `oyf_app` on `oyf_database.audit_logs` to `SELECT, INSERT` only (no `UPDATE` or `DELETE`).
+- [ ] **TLS & HTTPS:** Verify Nginx TLS 1.2/1.3 certificate and HTTP -> HTTPS redirect (`deploy/nginx.conf`).
+- [ ] **Secure Cookies:** Confirm `NODE_ENV=production` so `oyf_sid` sets `Secure`, `HttpOnly`, and `SameSite=Lax`.
+- [ ] **Production Secrets:** Generate fresh `SESSION_SECRET` (48+ random bytes) and optional `MFA_ENC_KEY`; verify `.env` is excluded from Git.
+- [ ] **Backup Encryption & Restore Drill:** Run `npm run backup`, encrypt backup directory at rest (`gpg`/`age`), and verify `node scripts/restore.js <dir> --confirm` on staging.
+- [ ] **Administrator MFA:** Enable TOTP MFA on `admin@oyf.org.et` (`POST /api/auth/mfa/setup` + `enable`).
+- [ ] **Remove Development Accounts:** Delete any non-production test users (`id=2`, `id=3`, etc.) before go-live.
+- [ ] **Cleanup Scheduling:** Schedule periodic `POST /api/system/cleanup-expired` (or cron) to purge expired sessions, drafts, idempotency keys, and tokens.
+- [ ] **Log Security:** Verify Pino logs contain no passwords, tokens, or PII and are rotated via systemd/journald.
+

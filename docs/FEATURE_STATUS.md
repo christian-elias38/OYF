@@ -46,7 +46,7 @@
 | Private File Uploads & Downloads (`/api/files`) | **Complete and tested** | Magic bytes, UUID storage, entity-aware + office-scoped `authorizeFileAccess` verified. |
 | Forms 5–10 (Membership, Events, Partnerships, Inquiries, Privacy, Newsletter) | **Complete and tested** | All 6 forms verified in `tests/forms-5-to-11-cms.test.js` & `tests/dashboards-and-files.test.js`. |
 | Form 11: Reporting, Immutable Revisions & Dashboards/Export | **Complete and tested** (official templates **Blocked by OYF**) | Workflow, revisions, unique reach vs attendances, office/regional dashboards & CSV export verified. |
-| Reporting Reminders (`/api/reporting/reminders/run`) | **Partially implemented** | Records `report_reminders` rows in DB; email/SMS transport not yet wired. |
+| Reporting Reminders (`POST .../reminders/run`, `GET .../reminders`) | **Partially implemented** | In-app DB reminder generation & retrieval complete and tested; external email/SMS delivery requires an external SMTP/SMS provider. |
 | Multilingual CMS (`om`, `en`, `am`) & Editor/Approver Dashboards | **Complete and tested** | Editor != approver workflow, dashboards, and English fallback verified. |
 
 ## 3. Public Website Frontend & PWA
