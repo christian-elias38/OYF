@@ -32,11 +32,12 @@ npm test
 
 | Path | What it is |
 |---|---|
-| `migrations/` | Database schema, applied in order by `npm run migrate`. Never edit an applied file: add a new `006_...sql` instead. |
-| `scripts/` | `migrate.js`, `seed.js` (roles and permissions), `create-admin.js` |
+| `migrations/` | Database schema (`001`–`006`), applied in order by `npm run migrate`. Never edit an applied file: add a new `007_...sql` instead. |
+| `scripts/` | `migrate.js`, `seed.js`, `create-admin.js`, `import-locations.js`, `backup.js`, `restore.js` |
 | `src/config/` | `env.js` (validated settings), `db.js` (MySQL pool + `withTransaction`) |
-| `src/middleware/` | Error handler now; auth, RBAC and validation come next |
-| `src/modules/` | One folder per feature (added phase by phase) |
+| `src/middleware/` | Auth/RBAC, signed DB sessions + CSRF, error handler, idempotency, multipart upload, Zod validation |
+| `src/modules/` | 15 API feature routers (locations, auth, users, drafts, profiles, graduates, cso, volunteers, files, membership, events, inquiries, reporting, cms, audit) |
+| `docs/` | Handover, audit, API reference, database schema, security, testing, and frontend/PWA integration contract |
 | `uploads/` | Private files. In production keep this OUTSIDE the web root |
 
 ## 3. Schema overview (56 tables)
