@@ -152,6 +152,53 @@ describe('Locations & Forms 1-4 Brief Compliance', () => {
     expect(underAge.status).toBe(400);
     expect(underAge.body.error.code).toBe('AGE_NOT_ELIGIBLE');
 
+    // Age 36 rejected
+    const overAge = await request(app).post('/api/profiles').send({
+      ...basePayload,
+      birth_date_entered: '1989-01-01',
+      birth_calendar: 'gregorian',
+    });
+    expect(overAge.status).toBe(400);
+    expect(overAge.body.error.code).toBe('AGE_NOT_ELIGIBLE');
+
+    // Exact age 18 and 35 inclusive accepted (tested via anonymous draft -> submit cleanup)
+    const anonDraft = await request(app).post('/api/drafts').send({
+      form_code: 'form1',
+      data: { step: 1 },
+    });
+    expect(anonDraft.status).toBe(201);
+    const resumeToken = anonDraft.body.resume_token;
+    expect(resumeToken).toBeTruthy();
+
+    const today = new Date();
+    const dob18 = `${today.getUTCFullYear() - 18}-${String(today.getUTCMonth() + 1).padStart(2, '0')}-${String(today.getUTCDate()).padStart(2, '0')}`;
+    const p18 = await request(app)
+      .post('/api/profiles')
+      .set('X-Resume-Token', resumeToken)
+      .send({
+        ...basePayload,
+        full_name: `Age Eighteen ${suffix}`,
+        birth_date_entered: dob18,
+        birth_calendar: 'gregorian',
+        draft_id: anonDraft.body.id,
+      });
+    expect(p18.status).toBe(201);
+    createdProfileIds.push(p18.body.id);
+
+    // Anonymous draft was cleaned up upon submission
+    const draftGone = await request(app).get(`/api/drafts/${anonDraft.body.id}`).set('X-Resume-Token', resumeToken);
+    expect(draftGone.status).toBe(404);
+
+    const dob35 = `${today.getUTCFullYear() - 35}-${String(today.getUTCMonth() + 1).padStart(2, '0')}-${String(today.getUTCDate()).padStart(2, '0')}`;
+    const p35 = await request(app).post('/api/profiles').send({
+      ...basePayload,
+      full_name: `Age ThirtyFive ${suffix}`,
+      birth_date_entered: dob35,
+      birth_calendar: 'gregorian',
+    });
+    expect(p35.status).toBe(201);
+    createdProfileIds.push(p35.body.id);
+
     // Idempotent self registration with office_followup (no phone/email required)
     const idemKey = `idem-p1-${suffix}`;
     const p1 = await request(app).post('/api/profiles').set('Idempotency-Key', idemKey).send(basePayload);
