@@ -378,6 +378,34 @@ volunteersRouter.patch(
   })
 );
 
+volunteersRouter.post(
+  '/volunteers/:id/withdraw',
+  requireAuth,
+  validateParams(idParam),
+  asyncHandler(async (req, res) => {
+    const [rows] = await pool.query('SELECT id, profile_id, status FROM volunteer_registrations WHERE id = ?', [req.params.id]);
+    if (!rows.length) throw notFound('Volunteer registration not found');
+    const reg = rows[0];
+    if (!req.user.profile_id || Number(req.user.profile_id) !== Number(reg.profile_id)) {
+      throw forbidden('Only the volunteer can withdraw their registration');
+    }
+    if (['completed', 'withdrawn'].includes(reg.status)) {
+      throw badRequest('INVALID_STATE', `Cannot withdraw registration in status "${reg.status}"`);
+    }
+    await withTransaction(async (conn) => {
+      await conn.execute("UPDATE volunteer_registrations SET status = 'withdrawn' WHERE id = ?", [reg.id]);
+      await recordStatusHistory(conn, {
+        entityType: 'volunteer_registration',
+        entityId: reg.id,
+        fromStatus: reg.status,
+        toStatus: 'withdrawn',
+        changedByUserId: req.user.id,
+      });
+    });
+    res.json({ id: reg.id, status: 'withdrawn' });
+  })
+);
+
 // --- Placements, Attendance & Certificates ---
 volunteersRouter.post(
   '/volunteers/:id/placements',
