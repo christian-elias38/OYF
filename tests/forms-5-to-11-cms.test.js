@@ -331,6 +331,10 @@ describe('Forms 5-10, Private Files, Form 11 Reporting & CMS', () => {
     expect(csv.status).toBe(200);
     expect(csv.headers['content-type']).toContain('text/csv');
 
+    const remRes = await adminAgent.get('/api/reporting/reminders');
+    expect(remRes.status).toBe(200);
+    expect(Array.isArray(remRes.body.reminders)).toBe(true);
+
     // CMS: Editor creates & submits, cannot approve; Approver publishes
     const cmsCreate = await editorAgent.post('/api/cms/items').send({
       content_type: 'news',
