@@ -6,7 +6,7 @@ import { withIdempotency } from '../../middleware/idempotency.js';
 import { asyncHandler, validateBody, validateParams } from '../../middleware/validate.js';
 import { recordStatusHistory, writeAuditLog } from '../../utils/audit.js';
 import { randomToken, sha256 } from '../../utils/crypto.js';
-import { badRequest, notFound } from '../../utils/errors.js';
+import { badRequest, forbidden, notFound } from '../../utils/errors.js';
 import { nextReference } from '../../utils/references.js';
 
 export const inquiriesRouter = Router();
@@ -38,7 +38,14 @@ inquiriesRouter.post(
   validateBody(createPartnershipSchema),
   asyncHandler(async (req, res) => {
     const d = req.body;
+    if (!d.contact_email && !d.contact_phone) {
+      throw badRequest('CONTACT_REQUIRED', 'Provide at least contact_email or contact_phone');
+    }
     const out = await withTransaction(async (conn) => {
+      if (d.concept_note_file_id) {
+        const [fRows] = await conn.query('SELECT id FROM files WHERE id = ? AND deleted_at IS NULL', [d.concept_note_file_id]);
+        if (!fRows.length) throw badRequest('INVALID_FILE', 'concept_note_file_id does not exist');
+      }
       const ref = await nextReference(conn, 'OYF-PRT');
       const [ins] = await conn.execute(
         `INSERT INTO partnership_inquiries (
@@ -139,6 +146,10 @@ inquiriesRouter.post(
     }
     const initialStatus = d.routed_office_id ? 'routed' : 'received';
     const out = await withTransaction(async (conn) => {
+      if (d.routed_office_id) {
+        const [oRows] = await conn.query("SELECT id FROM offices WHERE id = ? AND status = 'active'", [d.routed_office_id]);
+        if (!oRows.length) throw badRequest('INVALID_OFFICE', 'routed_office_id does not exist or is inactive');
+      }
       const ref = await nextReference(conn, 'OYF-INQ');
       const [ins] = await conn.execute(
         `INSERT INTO inquiries (
@@ -193,8 +204,14 @@ inquiriesRouter.patch(
   validateParams(idParam),
   validateBody(inquiryStatusSchema),
   asyncHandler(async (req, res) => {
-    const [rows] = await pool.query('SELECT id, status FROM inquiries WHERE id = ?', [req.params.id]);
+    const [rows] = await pool.query('SELECT id, status, routed_office_id FROM inquiries WHERE id = ?', [req.params.id]);
     if (!rows.length) throw notFound('Inquiry not found');
+    if (rows[0].routed_office_id) {
+      const allowedOffices = await getAccessibleOfficeIds(pool, req.user, 'inquiry:handle');
+      if (allowedOffices !== null && !allowedOffices.includes(Number(rows[0].routed_office_id))) {
+        throw forbidden('Inquiry is routed to an office outside your scope');
+      }
+    }
     const prev = rows[0].status;
     await withTransaction(async (conn) => {
       await conn.execute(
@@ -242,6 +259,10 @@ inquiriesRouter.post(
     const due = new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
 
     const out = await withTransaction(async (conn) => {
+      if (profileId) {
+        const [pRows] = await conn.query('SELECT id FROM profiles WHERE id = ? AND deleted_at IS NULL', [profileId]);
+        if (!pRows.length) throw badRequest('INVALID_PROFILE', 'Referenced profile_id does not exist');
+      }
       const ref = await nextReference(conn, 'OYF-PRV');
       const [ins] = await conn.execute(
         `INSERT INTO privacy_requests (
@@ -365,6 +386,9 @@ inquiriesRouter.post(
   validateBody(subscribeSchema),
   asyncHandler(async (req, res) => {
     const d = req.body;
+    if (d.channel === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.contact_value)) {
+      throw badRequest('INVALID_EMAIL', 'Provide a valid email address for email subscription');
+    }
     const unsubToken = randomToken(24);
     const tokenHash = sha256(unsubToken);
 

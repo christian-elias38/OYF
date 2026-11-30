@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { pool, withTransaction } from '../../config/db.js';
 import { hasAnyPermission, requireAuth, requirePermission } from '../../middleware/auth.js';
-import { asyncHandler, validateBody, validateParams } from '../../middleware/validate.js';
+import { asyncHandler, validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
 import { writeAuditLog } from '../../utils/audit.js';
 import { badRequest, conflict, forbidden, notFound } from '../../utils/errors.js';
 
@@ -309,5 +309,74 @@ cmsRouter.post(
     const [upd] = await pool.execute("UPDATE content_items SET status = 'archived' WHERE id = ?", [req.params.id]);
     if (!upd.affectedRows) throw notFound('Content item not found');
     res.json({ id: req.params.id, status: 'archived' });
+  })
+);
+
+const cmsDashboardQuerySchema = z.object({
+  content_type: contentTypeEnum.optional(),
+  status: z.enum(['draft', 'pending_approval', 'published', 'archived']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+cmsRouter.get(
+  '/cms/dashboard/editor',
+  requirePermission('content:edit'),
+  validateQuery(cmsDashboardQuerySchema),
+  asyncHandler(async (req, res) => {
+    const q = req.validatedQuery;
+    const [statusCounts] = await pool.query('SELECT status, COUNT(*) AS count FROM content_items GROUP BY status');
+
+    const where = [];
+    const params = [];
+    if (q.content_type) {
+      where.push('ci.content_type = ?');
+      params.push(q.content_type);
+    }
+    if (q.status) {
+      where.push('ci.status = ?');
+      params.push(q.status);
+    }
+
+    const [items] = await pool.query(
+      `SELECT ci.id, ci.content_type, ci.slug, ci.status, ci.updated_at, cv.version_no, cv.status AS version_status
+       FROM content_items ci
+       LEFT JOIN content_versions cv ON cv.id = ci.current_version_id
+       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+       ORDER BY ci.updated_at DESC LIMIT ? OFFSET ?`,
+      [...params, q.limit, q.offset]
+    );
+    res.json({ status_counts: statusCounts, items });
+  })
+);
+
+cmsRouter.get(
+  '/cms/dashboard/approver',
+  requirePermission('content:approve'),
+  validateQuery(cmsDashboardQuerySchema),
+  asyncHandler(async (req, res) => {
+    const q = req.validatedQuery;
+    const [statusCounts] = await pool.query('SELECT status, COUNT(*) AS count FROM content_items GROUP BY status');
+    const [typeCounts] = await pool.query(
+      "SELECT content_type, COUNT(*) AS count FROM content_items WHERE status = 'pending_approval' GROUP BY content_type"
+    );
+
+    const where = ['ci.status = ?'];
+    const params = [q.status || 'pending_approval'];
+    if (q.content_type) {
+      where.push('ci.content_type = ?');
+      params.push(q.content_type);
+    }
+
+    const [queue] = await pool.query(
+      `SELECT ci.id, ci.content_type, ci.slug, ci.status, ci.updated_at, cv.version_no, u.full_name AS author_name
+       FROM content_items ci
+       LEFT JOIN content_versions cv ON cv.id = ci.current_version_id
+       LEFT JOIN users u ON u.id = ci.created_by
+       WHERE ${where.join(' AND ')}
+       ORDER BY ci.updated_at DESC LIMIT ? OFFSET ?`,
+      [...params, q.limit, q.offset]
+    );
+    res.json({ status_counts: statusCounts, pending_by_type: typeCounts, queue });
   })
 );
