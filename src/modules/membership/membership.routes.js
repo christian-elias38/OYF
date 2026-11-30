@@ -187,6 +187,88 @@ membershipRouter.get(
 );
 
 membershipRouter.patch(
+  '/membership-applications/:id',
+  requireAuth,
+  validateParams(idParam),
+  validateBody(createOrgAppSchema.partial()),
+  asyncHandler(async (req, res) => {
+    const [rows] = await pool.query('SELECT * FROM org_applications WHERE id = ?', [req.params.id]);
+    if (!rows.length) throw notFound('Membership application not found');
+    const existing = rows[0];
+    if (!existing.applicant_user_id || Number(existing.applicant_user_id) !== Number(req.user.id)) {
+      throw forbidden('Only the applicant can update this membership application');
+    }
+    if (!['draft', 'information_needed'].includes(existing.status)) {
+      throw badRequest('INVALID_STATE', 'Only draft or information_needed applications can be edited');
+    }
+
+    const d = req.body;
+    const willSubmit = d.submit === true;
+    const acc = d.accuracy_declared ?? Boolean(existing.accuracy_declared);
+    const obl = d.obligations_declared ?? Boolean(existing.obligations_declared);
+    if (willSubmit && (!acc || !obl)) {
+      throw badRequest('DECLARATIONS_REQUIRED', 'Both accuracy and membership obligations must be declared before submission');
+    }
+
+    const sets = [];
+    const params = [];
+    const simpleFields = [
+      'legal_name', 'operating_name', 'membership_category', 'organization_type', 'mission', 'programs',
+      'zone_city_id', 'woreda_id', 'kebele_id', 'contact_name', 'contact_phone', 'contact_email',
+      'representative_name', 'representative_role', 'registration_authority', 'registration_number',
+      'registration_date', 'youth_participation', 'support_needs',
+    ];
+    for (const f of simpleFields) {
+      if (d[f] !== undefined) {
+        sets.push(`${f} = ?`);
+        params.push(d[f]);
+      }
+    }
+    if (d.operating_areas !== undefined) {
+      sets.push('operating_areas = ?');
+      params.push(JSON.stringify(d.operating_areas));
+    }
+    if (d.accuracy_declared !== undefined) {
+      sets.push('accuracy_declared = ?');
+      params.push(d.accuracy_declared ? 1 : 0);
+    }
+    if (d.obligations_declared !== undefined) {
+      sets.push('obligations_declared = ?');
+      params.push(d.obligations_declared ? 1 : 0);
+    }
+    if (willSubmit) {
+      sets.push("status = 'submitted'");
+    }
+
+    if (sets.length) {
+      await withTransaction(async (conn) => {
+        if (d.zone_city_id || d.woreda_id || d.kebele_id) {
+          await validateLocationHierarchy(conn, {
+            zoneCityId: d.zone_city_id ?? existing.zone_city_id,
+            woredaId: d.woreda_id !== undefined ? d.woreda_id : existing.woreda_id,
+            kebeleId: d.kebele_id !== undefined ? d.kebele_id : existing.kebele_id,
+          });
+        }
+        params.push(req.params.id);
+        await conn.execute(`UPDATE org_applications SET ${sets.join(', ')} WHERE id = ?`, params);
+        if (willSubmit) {
+          await recordStatusHistory(conn, {
+            entityType: 'org_application',
+            entityId: req.params.id,
+            fromStatus: existing.status,
+            toStatus: 'submitted',
+            changedByUserId: req.user.id,
+          });
+        }
+      });
+    }
+
+    const [updated] = await pool.query('SELECT * FROM org_applications WHERE id = ?', [req.params.id]);
+    res.json({ application: updated[0] });
+  })
+);
+
+membershipRouter.patch(
   '/membership-applications/:id/status',
   requirePermission('membership:review'),
   validateParams(idParam),

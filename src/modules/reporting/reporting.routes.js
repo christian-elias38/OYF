@@ -937,6 +937,24 @@ reportingRouter.post(
   })
 );
 
+reportingRouter.get(
+  '/reporting/reminders',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const canManage = hasPermission(req.user, 'report:template_manage');
+    const [rows] = await pool.query(
+      `SELECT rr.*, o.name AS office_name, rp.label AS period_label, rp.due_at
+       FROM report_reminders rr
+       JOIN offices o ON o.id = rr.office_id
+       JOIN reporting_periods rp ON rp.id = rr.period_id
+       ${canManage ? '' : 'WHERE rr.sent_to_user_id = ?'}
+       ORDER BY rr.sent_at DESC LIMIT 100`,
+      canManage ? [] : [req.user.id]
+    );
+    res.json({ reminders: rows });
+  })
+);
+
 // --- Dashboards & Export ---
 reportingRouter.get(
   '/reporting/dashboard/office/:officeId',
