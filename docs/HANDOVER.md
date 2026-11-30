@@ -2,7 +2,7 @@
 
 ## 1. Architecture & Core Rules
 - **Runtime**: Node.js 20+ (ESM), Express, MySQL 8 (`mysql2/promise`).
-- **Database Migrations**: `migrations/001_core.sql` through `005_cms_audit.sql` (56 tables). Never edit an applied migration; add `006_*.sql` if needed.
+- **Database Migrations**: `migrations/001_core.sql` through `006_session_user_id.sql` (56 tables). Never edit an applied migration; add `007_*.sql` if needed.
 - **No-store API Policy**: All `/api/*` routes return `Cache-Control: no-store` and `Pragma: no-cache` so browsers and PWA service workers never cache personal data.
 - **Phone Sharing**: `profile_contacts` is deliberately non-unique. Shared family/office phones never merge people. Potential duplicates are inserted into `duplicate_flags` (`status = 'open'`) for human resolution (`/api/duplicates`).
 - **Calendar Preservation**: Birth dates and qualification years accept `ethiopian` or `gregorian`, convert to Gregorian for storage/indexing, and preserve `birth_date_entered` / `completion_year_entered` and the calendar used.
@@ -30,8 +30,8 @@ npm run import:locations -- data/locations.sample.json   # Replace with official
 ## 3. Endpoint Map (Summary)
 - **Health**: `GET /api/health`
 - **Locations & Offices**: `GET/POST/PATCH /api/locations`, `POST /api/locations/import`, `GET/POST/PATCH /api/offices`
-- **Auth**: `POST /api/auth/login`, `POST /api/auth/mfa/verify`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/mfa/setup|enable|disable`, `POST /api/auth/activate`, `POST /api/auth/password-reset/request|confirm`, `POST /api/auth/password/change`
-- **Users & RBAC**: `GET/POST /api/users`, `POST/DELETE /api/users/:id/roles`, `POST/DELETE /api/users/:id/grants`, `PATCH /api/users/:id/status`, `POST /api/users/:id/mfa-reset`
+- **Auth**: `POST /api/auth/login`, `POST /api/auth/mfa/verify`, `POST /api/auth/logout`, `POST /api/auth/logout-all`, `GET /api/auth/me`, `POST /api/auth/mfa/setup|enable|disable`, `POST /api/auth/activate`, `POST /api/auth/password-reset/request|confirm`, `POST /api/auth/password/change`
+- **Users & RBAC**: `GET/POST /api/users`, `POST/DELETE /api/users/:id/roles`, `POST/DELETE /api/users/:id/grants`, `PATCH /api/users/:id/status`, `POST /api/users/:id/mfa-reset`, `POST /api/users/:id/sessions/revoke`, `POST /api/users/:id/reissue-activation`
 - **Drafts**: `GET/POST /api/drafts`, `GET/PUT/DELETE /api/drafts/:id` (supports `X-Resume-Token` for anonymous drafts)
 - **Form 1 (Youth Profiles & Duplicates)**: `GET/POST /api/notices`, `POST /api/profiles` (supports `Idempotency-Key` and `source: 'assisted'`), `GET/PATCH /api/profiles/me`, `GET /api/profiles`, `GET /api/profiles/:id`, `PATCH /api/profiles/:id/status`, `GET/PATCH /api/duplicates`
 - **Form 2 (Graduates)**: `POST /api/graduates`, `GET /api/graduates/me`, `GET /api/graduates`, `GET /api/graduates/:id`, `PATCH /api/graduates/:id/status`, `PATCH /api/graduates/:id/qualifications/:qualId/verify`, `POST /api/graduates/:id/outcomes`, `PATCH /api/graduates/:id/outcomes/:outcomeId/verify`
@@ -42,8 +42,8 @@ npm run import:locations -- data/locations.sample.json   # Replace with official
 - **Form 6 (Events)**: `GET/POST/PATCH /api/events`, `POST /api/events/:id/register`, `GET /api/events/:id/registrations`, `PATCH /api/event-registrations/:regId/status`
 - **Forms 7–10**: `/api/partnerships`, `/api/inquiries`, `/api/privacy-requests` (+ `/:id/verify-identity`), `/api/newsletter/subscribe|unsubscribe|subscriptions`
 - **Form 11 (Reporting)**: `/api/reporting/indicators`, `/api/reporting/templates`, `/api/reporting/periods`, `/api/reports` (+ `submit`, `review-local`, `review-regional`, `lock`, `reopen`), `/api/reporting/participations`, `/api/reporting/reminders/run`, `/api/reporting/dashboard/office/:officeId`, `/api/reporting/dashboard/regional`, `/api/reporting/export`
-- **CMS & Public**: `GET /api/public/content`, `GET /api/public/content/:type/:slug`, `/api/cms/items` (+ `versions`, `submit`, `review`, `archive`)
-- **Audit & Ops**: `GET /api/audit-logs`, `POST /api/system/cleanup-expired`
+- **CMS & Public**: `GET /api/public/content`, `GET /api/public/content/:type/:slug`, `/api/cms/items` (+ `versions`, `submit`, `review`, `archive`), `GET /api/cms/dashboard/editor`, `GET /api/cms/dashboard/approver`
+- **Audit & Ops**: `GET /api/audit-logs`, `GET /api/admin/dashboard/it`, `POST /api/system/cleanup-expired`
 
 ---
 
