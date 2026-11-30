@@ -15,9 +15,9 @@
 
 ---
 
-## 2. Failed Test Report
+## 2. Automated Test Results
 - **Command:** `npm test` (`vitest run`)
-- **Result:** **0 failed tests** (**6 test files passed, 29 tests passed**).
+- **Result:** **0 failed tests** (**6 test files passed, 29 tests passed** — baseline before Phase 3/4 test additions).
 
 ---
 

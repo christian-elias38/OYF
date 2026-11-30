@@ -1,4 +1,4 @@
-# OYF Backend (Node.js + Express + MySQL)
+# OYF_DATABASE Backend (Node.js + Express + MySQL)
 
 Database and API for the Oromia Youth Federation website. 
 
@@ -11,9 +11,9 @@ Requirements: Node.js 20+, MySQL 8.
 npm install
 
 # 2. create the database and an app user (in the MySQL shell)
-#    CREATE DATABASE oyf CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+#    CREATE DATABASE oyf_database CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 #    CREATE USER 'oyf_app'@'localhost' IDENTIFIED BY 'your-password';
-#    GRANT ALL ON oyf.* TO 'oyf_app'@'localhost';
+#    GRANT ALL ON oyf_database.* TO 'oyf_app'@'localhost';
 
 # 3. configure
 cp .env.example .env        # then edit DB_PASSWORD and SESSION_SECRET
