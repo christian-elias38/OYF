@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool, withTransaction } from '../../config/db.js';
-import { hasPermission, requireAuth, requirePermission } from '../../middleware/auth.js';
+import { getAccessibleOfficeIds, hasPermission, requireAuth, requirePermission } from '../../middleware/auth.js';
 import { withIdempotency } from '../../middleware/idempotency.js';
 import { asyncHandler, validateBody, validateParams } from '../../middleware/validate.js';
 import { recordStatusHistory, writeAuditLog } from '../../utils/audit.js';
@@ -21,34 +21,80 @@ const outcomeParam = z.object({
   outcomeId: z.coerce.number().int().positive(),
 });
 
-const qualificationSchema = z.object({
-  completed_level: z.enum([
-    'grade_12',
-    'tvet',
-    'diploma',
-    'bachelor',
-    'postgraduate_diploma',
-    'master',
-    'professional_qualification',
-    'phd',
-    'other',
-  ]),
-  level_other_text: z.string().trim().max(100).nullable().optional(),
-  institution_name: z.string().trim().min(2).max(190),
-  institution_country: z.string().trim().min(2).max(80).default('Ethiopia'),
-  institution_town_campus: z.string().trim().min(2).max(150),
-  completion_year_entered: z.string().trim().min(4).max(10),
-  completion_calendar: z.enum(['ethiopian', 'gregorian']),
-  award_title: z.string().trim().max(190).nullable().optional(),
-  field_of_study: z.string().trim().max(190).nullable().optional(),
-  grade12_stream: z.enum(['natural_science', 'social_science', 'not_applicable']).nullable().optional(),
-  certificate_file_id: z.number().int().positive().nullable().optional(),
-});
+const qualificationSchema = z
+  .object({
+    completed_level: z.enum([
+      'grade_12',
+      'tvet',
+      'diploma',
+      'bachelor',
+      'postgraduate_diploma',
+      'master',
+      'professional_qualification',
+      'phd',
+      'other',
+    ]),
+    level_other_text: z.string().trim().max(100).nullable().optional(),
+    institution_name: z.string().trim().min(2).max(190),
+    institution_country: z.string().trim().min(2).max(80).default('Ethiopia'),
+    institution_town_campus: z.string().trim().min(2).max(150),
+    completion_year_entered: z.string().trim().min(4).max(10),
+    completion_calendar: z.enum(['ethiopian', 'gregorian']),
+    award_title: z.string().trim().max(190).nullable().optional(),
+    field_of_study: z.string().trim().max(190).nullable().optional(),
+    grade12_stream: z.enum(['natural_science', 'social_science', 'not_applicable']).nullable().optional(),
+    certificate_file_id: z.number().int().positive().nullable().optional(),
+  })
+  .superRefine((q, ctx) => {
+    const postSecondary = ['tvet', 'diploma', 'bachelor', 'postgraduate_diploma', 'master', 'professional_qualification', 'phd'];
+    if (postSecondary.includes(q.completed_level)) {
+      if (!q.award_title) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['award_title'], message: 'Award title is required for post-secondary study' });
+      }
+      if (!q.field_of_study) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['field_of_study'], message: 'Department or field of study is required for post-secondary study' });
+      }
+    }
+    if (q.completed_level === 'grade_12' && !q.grade12_stream) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['grade12_stream'], message: 'Select Grade 12 stream or not_applicable' });
+    }
+    if (q.completed_level === 'other' && !q.level_other_text) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['level_other_text'], message: 'Specify the qualification level' });
+    }
+  });
 
-const createGraduateSchema = z.object({
-  profile_id: z.number().int().positive().optional(),
-  work_status: z.enum(['not_working', 'employed', 'self_employed', 'student', 'other']),
-  support_wanted: z.array(z.enum(['job', 'training', 'internship', 'enterprise_support'])).min(1),
+const createGraduateSchema = z
+  .object({
+    profile_id: z.number().int().positive().optional(),
+    work_status: z.enum(['not_working', 'employed', 'self_employed', 'student', 'other']),
+    support_wanted: z.array(z.enum(['job', 'training', 'internship', 'enterprise_support'])).min(1),
+    availability: z.string().trim().max(100).nullable().optional(),
+    seeking_work_months: z.number().int().min(0).max(600).nullable().optional(),
+    preferred_locations: z.array(z.union([z.number().int().positive(), z.string()])).nullable().optional(),
+    relocation_preference: z.enum(['yes', 'no', 'maybe']).nullable().optional(),
+    skills: z.array(z.string().trim().max(80)).nullable().optional(),
+    languages: z.array(z.string().trim().max(50)).nullable().optional(),
+    experience_summary: z.string().trim().max(3000).nullable().optional(),
+    support_needs: z.string().trim().max(2000).nullable().optional(),
+    cv_file_id: z.number().int().positive().nullable().optional(),
+    portfolio_url: z.string().trim().url().max(255).nullable().optional(),
+    referral_permission: z.boolean().default(false),
+    qualifications: z.array(qualificationSchema).min(1).max(10),
+  })
+  .superRefine((d, ctx) => {
+    if (d.work_status === 'not_working') {
+      if (!d.availability) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['availability'], message: 'Availability is required when not working' });
+      }
+      if (d.seeking_work_months === undefined || d.seeking_work_months === null) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['seeking_work_months'], message: 'Time seeking work (months) is required when not working' });
+      }
+    }
+  });
+
+const updateOwnGraduateSchema = z.object({
+  work_status: z.enum(['not_working', 'employed', 'self_employed', 'student', 'other']).optional(),
+  support_wanted: z.array(z.enum(['job', 'training', 'internship', 'enterprise_support'])).min(1).optional(),
   availability: z.string().trim().max(100).nullable().optional(),
   seeking_work_months: z.number().int().min(0).max(600).nullable().optional(),
   preferred_locations: z.array(z.union([z.number().int().positive(), z.string()])).nullable().optional(),
@@ -59,8 +105,7 @@ const createGraduateSchema = z.object({
   support_needs: z.string().trim().max(2000).nullable().optional(),
   cv_file_id: z.number().int().positive().nullable().optional(),
   portfolio_url: z.string().trim().url().max(255).nullable().optional(),
-  referral_permission: z.boolean().default(false),
-  qualifications: z.array(qualificationSchema).min(1).max(10),
+  referral_permission: z.boolean().optional(),
 });
 
 const statusSchema = z.object({
@@ -189,7 +234,7 @@ graduatesRouter.post(
 
 async function fetchGraduateDetail(id) {
   const [rows] = await pool.query(
-    `SELECT g.*, p.profile_code, p.full_name, p.zone_city_id, p.woreda_id
+    `SELECT g.*, p.profile_code, p.full_name, p.zone_city_id, p.woreda_id, p.registered_office_id
      FROM graduate_registrations g
      JOIN profiles p ON p.id = g.profile_id
      WHERE g.id = ?`,
@@ -215,12 +260,118 @@ graduatesRouter.get(
   })
 );
 
+graduatesRouter.patch(
+  '/graduates/me',
+  requireAuth,
+  validateBody(updateOwnGraduateSchema),
+  asyncHandler(async (req, res) => {
+    if (!req.user.profile_id) throw notFound('No linked profile');
+    const [rows] = await pool.query('SELECT id FROM graduate_registrations WHERE profile_id = ?', [req.user.profile_id]);
+    if (!rows.length) throw notFound('Graduate registration not found');
+    const gradId = rows[0].id;
+    const d = req.body;
+
+    const sets = [];
+    const params = [];
+    const jsonFields = new Set(['support_wanted', 'preferred_locations', 'skills', 'languages']);
+    for (const key of [
+      'work_status',
+      'support_wanted',
+      'availability',
+      'seeking_work_months',
+      'preferred_locations',
+      'relocation_preference',
+      'skills',
+      'languages',
+      'experience_summary',
+      'support_needs',
+      'cv_file_id',
+      'portfolio_url',
+    ]) {
+      if (d[key] !== undefined) {
+        sets.push(`${key} = ?`);
+        params.push(jsonFields.has(key) && d[key] !== null ? JSON.stringify(d[key]) : d[key]);
+      }
+    }
+    if (d.work_status !== undefined) {
+      sets.push('last_confirmed_status = ?, last_confirmed_at = UTC_TIMESTAMP(3)');
+      params.push(d.work_status);
+    }
+    if (d.referral_permission !== undefined) {
+      sets.push('referral_permission = ?, referral_permission_at = UTC_TIMESTAMP(3)');
+      params.push(d.referral_permission ? 1 : 0);
+    }
+
+    if (sets.length) {
+      params.push(gradId);
+      await pool.execute(`UPDATE graduate_registrations SET ${sets.join(', ')} WHERE id = ?`, params);
+      await writeAuditLog(pool, {
+        actorUserId: req.user.id,
+        actorRole: req.user.roles[0] || null,
+        action: 'graduate_updated_own',
+        entityType: 'graduate_registration',
+        entityId: gradId,
+        req,
+        details: { fields: Object.keys(d) },
+      });
+    }
+
+    const graduate = await fetchGraduateDetail(gradId);
+    res.json({ graduate });
+  })
+);
+
+graduatesRouter.post(
+  '/graduates/me/qualifications',
+  requireAuth,
+  validateBody(qualificationSchema),
+  asyncHandler(async (req, res) => {
+    if (!req.user.profile_id) throw notFound('No linked profile');
+    const [rows] = await pool.query('SELECT id FROM graduate_registrations WHERE profile_id = ?', [req.user.profile_id]);
+    if (!rows.length) throw notFound('Graduate registration not found');
+    const gradId = rows[0].id;
+    const q = req.body;
+    const yearMeta = normalizeCompletionYear(q.completion_year_entered, q.completion_calendar);
+
+    const [ins] = await pool.execute(
+      `INSERT INTO qualifications (
+        graduate_registration_id, completed_level, level_other_text, institution_name,
+        institution_country, institution_town_campus, completion_year_entered,
+        completion_calendar, completion_year_gregorian, award_title, field_of_study,
+        grade12_stream, certificate_file_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        gradId,
+        q.completed_level,
+        q.level_other_text ?? null,
+        q.institution_name,
+        q.institution_country,
+        q.institution_town_campus,
+        yearMeta.entered,
+        yearMeta.calendar,
+        yearMeta.gregorianYear,
+        q.award_title ?? null,
+        q.field_of_study ?? null,
+        q.grade12_stream ?? null,
+        q.certificate_file_id ?? null,
+      ]
+    );
+    res.status(201).json({ id: ins.insertId });
+  })
+);
+
 graduatesRouter.get(
   '/graduates',
   requirePermission('graduate:manage'),
   asyncHandler(async (req, res) => {
     const where = [];
     const params = [];
+    const allowedOffices = await getAccessibleOfficeIds(pool, req.user, 'graduate:manage');
+    if (allowedOffices !== null) {
+      if (!allowedOffices.length) return res.json({ graduates: [] });
+      where.push('p.registered_office_id IN (?)');
+      params.push(allowedOffices);
+    }
     if (req.query.review_status) {
       where.push('g.review_status = ?');
       params.push(String(req.query.review_status));
@@ -229,8 +380,8 @@ graduatesRouter.get(
       where.push('g.work_status = ?');
       params.push(String(req.query.work_status));
     }
-    const limit = Math.min(Number(req.query.limit || 50), 200);
-    const offset = Math.max(Number(req.query.offset || 0), 0);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
     const [rows] = await pool.query(
       `SELECT g.id, g.reference_no, g.profile_id, g.work_status, g.support_wanted,
               g.referral_permission, g.review_status, g.created_at,
@@ -252,7 +403,13 @@ graduatesRouter.get(
   asyncHandler(async (req, res) => {
     const graduate = await fetchGraduateDetail(req.params.id);
     const isOwn = req.user.profile_id && Number(req.user.profile_id) === Number(graduate.profile_id);
-    if (!isOwn && !hasPermission(req.user, 'graduate:manage')) throw forbidden();
+    if (!isOwn) {
+      if (!hasPermission(req.user, 'graduate:manage')) throw forbidden();
+      const allowed = await getAccessibleOfficeIds(pool, req.user, 'graduate:manage');
+      if (allowed !== null && graduate.registered_office_id && !allowed.includes(Number(graduate.registered_office_id))) {
+        throw forbidden('Graduate record is outside your office/regional scope');
+      }
+    }
     res.json({ graduate });
   })
 );

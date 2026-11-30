@@ -1,54 +1,67 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { pool } from '../../config/db.js';
 import { requirePermission } from '../../middleware/auth.js';
-import { asyncHandler } from '../../middleware/validate.js';
+import { asyncHandler, validateQuery } from '../../middleware/validate.js';
 import { writeAuditLog } from '../../utils/audit.js';
 
 export const auditRouter = Router();
 
+const auditQuerySchema = z.object({
+  action: z.string().trim().max(80).optional(),
+  actor_user_id: z.coerce.number().int().positive().optional(),
+  entity_type: z.string().trim().max(40).optional(),
+  entity_id: z.coerce.number().int().positive().optional(),
+  office_id: z.coerce.number().int().positive().optional(),
+  from: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
+  to: z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
 auditRouter.get(
   '/audit-logs',
   requirePermission('audit:view'),
+  validateQuery(auditQuerySchema),
   asyncHandler(async (req, res) => {
+    const q = req.validatedQuery;
     const where = [];
     const params = [];
 
-    if (req.query.action) {
+    if (q.action) {
       where.push('action = ?');
-      params.push(String(req.query.action));
+      params.push(q.action);
     }
-    if (req.query.actor_user_id) {
+    if (q.actor_user_id) {
       where.push('actor_user_id = ?');
-      params.push(Number(req.query.actor_user_id));
+      params.push(q.actor_user_id);
     }
-    if (req.query.entity_type) {
+    if (q.entity_type) {
       where.push('entity_type = ?');
-      params.push(String(req.query.entity_type));
+      params.push(q.entity_type);
     }
-    if (req.query.entity_id) {
+    if (q.entity_id) {
       where.push('entity_id = ?');
-      params.push(Number(req.query.entity_id));
+      params.push(q.entity_id);
     }
-    if (req.query.office_id) {
+    if (q.office_id) {
       where.push('office_id = ?');
-      params.push(Number(req.query.office_id));
+      params.push(q.office_id);
     }
-    if (req.query.from) {
+    if (q.from) {
       where.push('occurred_at >= ?');
-      params.push(new Date(String(req.query.from)));
+      params.push(new Date(q.from));
     }
-    if (req.query.to) {
+    if (q.to) {
       where.push('occurred_at <= ?');
-      params.push(new Date(String(req.query.to)));
+      params.push(new Date(q.to));
     }
 
-    const limit = Math.min(Number(req.query.limit || 100), 500);
-    const offset = Math.max(Number(req.query.offset || 0), 0);
     const [rows] = await pool.query(
       `SELECT * FROM audit_logs
        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
        ORDER BY id DESC LIMIT ? OFFSET ?`,
-      [...params, limit, offset]
+      [...params, q.limit, q.offset]
     );
     res.json({ logs: rows });
   })

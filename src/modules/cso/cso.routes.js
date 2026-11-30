@@ -24,37 +24,51 @@ const founderSchema = z.object({
   participation_confirmed: z.boolean().default(false),
 });
 
-const createCsoSchema = z.object({
-  lead_profile_id: z.number().int().positive().nullable().optional(),
-  lead_name: z.string().trim().min(2).max(190),
-  contact_method: z.string().trim().min(3).max(190),
-  language: z.enum(['om', 'en', 'am']),
-  head_office_zone_city_id: z.number().int().positive(),
-  head_office_woreda_id: z.number().int().positive(),
-  head_office_kebele_id: z.number().int().positive(),
-  operating_areas: z.array(z.union([z.number().int().positive(), z.string()])).min(1),
-  proposed_name: z.string().trim().min(2).max(190),
-  alternative_name: z.string().trim().max(190).nullable().optional(),
-  organization_type: z.string().trim().min(2).max(80),
-  current_stage: z.string().trim().min(2).max(80),
-  problem_addressed: z.string().trim().min(10).max(5000),
-  lawful_objectives: z.string().trim().min(10).max(5000),
-  activities: z.string().trim().min(10).max(5000),
-  beneficiaries: z.string().trim().min(5).max(3000),
-  thematic_areas: z.array(z.string().trim().max(80)).min(1),
-  team_size: z.number().int().min(1).max(10000),
-  support_requested: z.array(z.string().trim().max(80)).min(1),
-  capacity_needs: z.string().trim().max(3000).nullable().optional(),
-  already_registered: z.boolean().default(false),
-  registration_authority: z.string().trim().max(190).nullable().optional(),
-  registration_number: z.string().trim().max(80).nullable().optional(),
-  registration_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  accuracy_declared: z.literal(true),
-  authority_declared: z.literal(true),
-  founders_informed_declared: z.literal(true),
-  legal_guidance_version: z.string().trim().max(20).nullable().optional(),
-  founders: z.array(founderSchema).min(1).max(50),
-});
+const createCsoSchema = z
+  .object({
+    lead_profile_id: z.number().int().positive().nullable().optional(),
+    lead_name: z.string().trim().min(2).max(190),
+    contact_method: z.string().trim().min(3).max(190),
+    language: z.enum(['om', 'en', 'am']),
+    head_office_zone_city_id: z.number().int().positive(),
+    head_office_woreda_id: z.number().int().positive(),
+    head_office_kebele_id: z.number().int().positive(),
+    operating_areas: z.array(z.union([z.number().int().positive(), z.string()])).min(1),
+    proposed_name: z.string().trim().min(2).max(190),
+    alternative_name: z.string().trim().max(190).nullable().optional(),
+    organization_type: z.string().trim().min(2).max(80),
+    current_stage: z.string().trim().min(2).max(80),
+    problem_addressed: z.string().trim().min(10).max(5000),
+    lawful_objectives: z.string().trim().min(10).max(5000),
+    activities: z.string().trim().min(10).max(5000),
+    beneficiaries: z.string().trim().min(5).max(3000),
+    thematic_areas: z.array(z.string().trim().max(80)).min(1),
+    team_size: z.number().int().min(2, 'At least 2 founding team members are required').max(10000),
+    support_requested: z.array(z.string().trim().max(80)).min(1),
+    capacity_needs: z.string().trim().max(3000).nullable().optional(),
+    already_registered: z.boolean().default(false),
+    registration_authority: z.string().trim().max(190).nullable().optional(),
+    registration_number: z.string().trim().max(80).nullable().optional(),
+    registration_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    accuracy_declared: z.literal(true),
+    authority_declared: z.literal(true),
+    founders_informed_declared: z.literal(true),
+    legal_guidance_version: z.string().trim().max(20).nullable().optional(),
+    founders: z.array(founderSchema).min(2, 'At least 2 founding members must be listed').max(50),
+  })
+  .superRefine((d, ctx) => {
+    if (d.already_registered) {
+      if (!d.registration_authority) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['registration_authority'], message: 'Registration authority is required when already registered' });
+      }
+      if (!d.registration_number) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['registration_number'], message: 'Registration number is required when already registered' });
+      }
+      if (!d.registration_date) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['registration_date'], message: 'Registration date is required when already registered' });
+      }
+    }
+  });
 
 const statusSchema = z.object({
   status: z.enum([
@@ -173,7 +187,12 @@ csoRouter.post(
         details: { founders_count: parsedFounders.length },
       });
 
-      return { id: appId, reference_no: referenceNo, status: 'submitted' };
+      return {
+        id: appId,
+        reference_no: referenceNo,
+        status: 'submitted',
+        guidance_disclaimer: 'This application requests OYF guidance and support only; it is not legal registration by the competent authority.',
+      };
     });
 
     res.status(201).json(result);
