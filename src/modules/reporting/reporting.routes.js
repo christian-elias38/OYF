@@ -945,9 +945,18 @@ reportingRouter.get(
   asyncHandler(async (req, res) => {
     await ensureOfficeScope(req.user, 'dashboard:view_office', req.params.officeId);
 
+    const periodId = req.query.period_id ? Number(req.query.period_id) : null;
     const [reportStats] = await pool.query(
-      `SELECT status, COUNT(*) AS count FROM reports WHERE office_id = ? GROUP BY status`,
-      [req.params.officeId]
+      `SELECT status, COUNT(*) AS count FROM reports WHERE office_id = ? ${periodId ? 'AND period_id = ?' : ''} GROUP BY status`,
+      periodId ? [req.params.officeId, periodId] : [req.params.officeId]
+    );
+    const [recentReports] = await pool.query(
+      `SELECT r.id, r.reference_no, r.period_id, r.status, r.current_revision_no, r.updated_at, rp.label AS period_label, rp.period_type
+       FROM reports r
+       JOIN reporting_periods rp ON rp.id = r.period_id
+       WHERE r.office_id = ? ${periodId ? 'AND r.period_id = ?' : ''}
+       ORDER BY r.updated_at DESC LIMIT 20`,
+      periodId ? [req.params.officeId, periodId] : [req.params.officeId]
     );
     const [reach] = await pool.query(
       `SELECT COUNT(DISTINCT profile_id) AS unique_people_reached,
@@ -964,7 +973,7 @@ reportingRouter.get(
        GROUP BY go.outcome_type, go.verified`,
       [req.params.officeId]
     );
-    res.json({ office_id: req.params.officeId, report_stats: reportStats, participation: reach[0], graduate_outcomes: outcomes });
+    res.json({ office_id: req.params.officeId, report_stats: reportStats, recent_reports: recentReports, participation: reach[0], graduate_outcomes: outcomes });
   })
 );
 

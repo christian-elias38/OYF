@@ -60,6 +60,14 @@ eventsRouter.post(
   validateBody(createEventSchema),
   asyncHandler(async (req, res) => {
     const d = req.body;
+    const startsAt = new Date(d.starts_at);
+    if (Number.isNaN(startsAt.getTime())) {
+      throw badRequest('INVALID_DATE', 'starts_at must be a valid ISO date/datetime');
+    }
+    const endsAt = d.ends_at ? new Date(d.ends_at) : null;
+    if (endsAt && (Number.isNaN(endsAt.getTime()) || endsAt < startsAt)) {
+      throw badRequest('INVALID_DATE_RANGE', 'ends_at must be a valid date on or after starts_at');
+    }
     const [ins] = await pool.execute(
       `INSERT INTO events (
         event_type, title_om, title_en, title_am, description, starts_at, ends_at,
@@ -71,8 +79,8 @@ eventsRouter.post(
         d.title_en,
         d.title_am ?? null,
         d.description ?? null,
-        new Date(d.starts_at),
-        d.ends_at ? new Date(d.ends_at) : null,
+        startsAt,
+        endsAt,
         d.venue ?? null,
         d.eligibility_rules ? JSON.stringify(d.eligibility_rules) : null,
         d.capacity ?? null,
@@ -130,6 +138,10 @@ eventsRouter.post(
     }
 
     const reg = await withTransaction(async (conn) => {
+      if (profileId) {
+        const [pRows] = await conn.query('SELECT id FROM profiles WHERE id = ? AND deleted_at IS NULL', [profileId]);
+        if (!pRows.length) throw notFound('Linked youth profile not found');
+      }
       const [events] = await conn.query('SELECT * FROM events WHERE id = ? FOR UPDATE', [req.params.id]);
       if (!events.length) throw notFound('Event not found');
       const ev = events[0];
