@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { cleanupExpired } from '../../jobs/maintenance.js';
 import { z } from 'zod';
 import { pool } from '../../config/db.js';
 import { hasAnyPermission, requireAuth, requirePermission } from '../../middleware/auth.js';
@@ -72,20 +73,7 @@ auditRouter.post(
   '/system/cleanup-expired',
   requirePermission('system:manage'),
   asyncHandler(async (req, res) => {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const [sessDel] = await pool.execute('DELETE FROM sessions WHERE expires <= ?', [nowSec]);
-    const [draftDel] = await pool.execute('DELETE FROM drafts WHERE expires_at <= UTC_TIMESTAMP(3)');
-    const [idemDel] = await pool.execute('DELETE FROM idempotency_keys WHERE expires_at <= UTC_TIMESTAMP(3)');
-    const [tokDel] = await pool.execute(
-      'DELETE FROM account_tokens WHERE expires_at <= UTC_TIMESTAMP(3) AND used_at IS NULL'
-    );
-
-    const summary = {
-      sessions_deleted: sessDel.affectedRows,
-      drafts_deleted: draftDel.affectedRows,
-      idempotency_keys_deleted: idemDel.affectedRows,
-      expired_tokens_deleted: tokDel.affectedRows,
-    };
+    const summary = await cleanupExpired(pool);
 
     await writeAuditLog(pool, {
       actorUserId: req.user.id,
