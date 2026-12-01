@@ -52,7 +52,7 @@ export function withIdempotency(scope) {
       res.json = (body) => {
         const status = res.statusCode || 200;
         if (status >= 500) {
-          pool.execute('DELETE FROM idempotency_keys WHERE scope = ? AND key_hash = ?', [scope, keyHash]).catch(() => {});
+          pool.execute('DELETE FROM idempotency_keys WHERE scope = ? AND key_hash = ?', [scope, keyHash]).catch(() => { });
         } else {
           pool
             .execute(
@@ -61,7 +61,7 @@ export function withIdempotency(scope) {
                WHERE scope = ? AND key_hash = ?`,
               [status, JSON.stringify(body ?? null), scope, keyHash]
             )
-            .catch(() => {});
+            .catch(() => { });
         }
         return originalJson(body);
       };
@@ -72,7 +72,7 @@ export function withIdempotency(scope) {
             scope,
             keyHash,
             'in_progress',
-          ]).catch(() => {});
+          ]).catch(() => { });
         }
       });
 
