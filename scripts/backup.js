@@ -46,13 +46,13 @@ try {
     '[client]',
     `host=${env.DB_HOST}`,
     `port=${env.DB_PORT}`,
-    `user=${env.DB_USER}`,
-    `password=${env.DB_PASSWORD}`,
+    `user=${env.BACKUP_DB_USER ?? env.DB_USER}`,
+    `password=${env.BACKUP_DB_PASSWORD ?? env.DB_PASSWORD}`,
   ].join('\n');
   await fs.writeFile(tmpCnf, cnfContent, { mode: 0o600 });
 
   const dumpPath = path.join(targetDir, 'database.sql');
-  await execFileAsync('mysqldump', [
+  await execFileAsync(env.MYSQLDUMP_PATH, [
     `--defaults-extra-file=${tmpCnf}`,
     '--single-transaction',
     '--routines',
@@ -62,6 +62,18 @@ try {
     env.DB_NAME,
   ]);
 
+  // Optional encryption at rest (AES-256-GCM). Layout of database.sql.enc: iv(12) + authTag(16) + ciphertext.
+  let dbFile = 'database.sql';
+  if (env.BACKUP_ENC_KEY) {
+    const key = crypto.createHash('sha256').update(env.BACKUP_ENC_KEY).digest();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const enc = Buffer.concat([cipher.update(await fs.readFile(dumpPath)), cipher.final()]);
+    dbFile = 'database.sql.enc';
+    await fs.writeFile(path.join(targetDir, dbFile), Buffer.concat([iv, cipher.getAuthTag(), enc]), { mode: 0o600 });
+    await fs.unlink(dumpPath); // never leave the plain-text dump next to the encrypted one
+  }
+
   const uploadsSrc = path.resolve(env.UPLOAD_DIR);
   const uploadsDest = path.join(targetDir, 'uploads');
   const uploadedFiles = await copyDirRecursive(uploadsSrc, uploadsDest).catch(() => []);
@@ -69,8 +81,9 @@ try {
   const manifest = {
     created_at: new Date().toISOString(),
     db_name: env.DB_NAME,
+    encrypted: Boolean(env.BACKUP_ENC_KEY),
     files: {
-      'database.sql': await sha256File(dumpPath),
+      [dbFile]: await sha256File(path.join(targetDir, dbFile)),
     },
   };
   for (const abs of uploadedFiles) {
@@ -96,5 +109,5 @@ try {
   console.error('Backup failed:', err.message);
   process.exitCode = 1;
 } finally {
-  await fs.unlink(tmpCnf).catch(() => {});
+  await fs.unlink(tmpCnf).catch(() => { });
 }
