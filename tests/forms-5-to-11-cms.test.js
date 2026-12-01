@@ -77,7 +77,7 @@ describe('Forms 5-10, Private Files, Form 11 Reporting & CMS', () => {
     for (const uuid of createdFileUuids) {
       const [fRows] = await pool.query('SELECT stored_name FROM files WHERE file_uuid = ?', [uuid]);
       if (fRows.length) {
-        await fs.unlink(path.join(path.resolve(env.UPLOAD_DIR), fRows[0].stored_name)).catch(() => {});
+        await fs.unlink(path.join(path.resolve(env.UPLOAD_DIR), fRows[0].stored_name)).catch(() => { });
       }
     }
     if (createdFileUuids.length) await pool.query('DELETE FROM files WHERE file_uuid IN (?)', [createdFileUuids]);
