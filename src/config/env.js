@@ -21,6 +21,24 @@ const schema = z.object({
   MAX_UPLOAD_MB: z.coerce.number().int().positive().max(50).default(10),
   BACKUP_DIR: z.string().default('./backups'),
   BACKUP_RETENTION_DAYS: z.coerce.number().int().positive().default(30),
+  // Optional: encrypt database backups (AES-256-GCM). Keep this key safe: without it a backup cannot be restored.
+  // Privileged account for backup/restore/migrations (the runtime app user should NOT have these rights).
+  BACKUP_DB_USER: z.string().optional(),
+  BACKUP_DB_PASSWORD: z.string().optional(),
+  BACKUP_ENC_KEY: z.string().min(32).optional(),
+  // Windows: set these if mysqldump/mysql are not on PATH, e.g. C:\\Program Files\\MySQL\\MySQL Server 8.0\\bin\\mysqldump.exe
+  MYSQLDUMP_PATH: z.string().default('mysqldump'),
+  MYSQL_PATH: z.string().default('mysql'),
+  // Email (optional). Without SMTP_HOST, emails are only logged, never sent.
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASSWORD: z.string().optional(),
+  MAIL_FROM: z.string().default('OYF <no-reply@oyf.org.et>'),
+  APP_BASE_URL: z.string().default('http://localhost:5173'),
+  // Scheduled jobs (reminders, cleanup). Default: on in production, off elsewhere. Run ONE instance only.
+  RUN_JOBS: z.enum(['true', 'false']).optional(),
+  REMINDER_HOUR_ADDIS: z.coerce.number().int().min(0).max(23).default(6),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -37,4 +55,5 @@ export const env = {
   corsOrigins: parsed.data.APP_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
   maxUploadBytes: parsed.data.MAX_UPLOAD_MB * 1024 * 1024,
   sessionTtlSeconds: parsed.data.SESSION_TTL_HOURS * 3600,
+  runJobs: parsed.data.RUN_JOBS ? parsed.data.RUN_JOBS === 'true' : parsed.data.NODE_ENV === 'production',
 };
