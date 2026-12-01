@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { runReminders } from '../../jobs/maintenance.js';
 import { z } from 'zod';
 import { pool, withTransaction } from '../../config/db.js';
 import {
@@ -905,35 +906,9 @@ reportingRouter.post(
   '/reporting/reminders/run',
   requirePermission('report:template_manage'),
   asyncHandler(async (req, res) => {
-    const [openPeriods] = await pool.query("SELECT id, due_at FROM reporting_periods WHERE status = 'open'");
-    let created = 0;
-
-    for (const period of openPeriods) {
-      const isOverdue = new Date(period.due_at) < new Date();
-      const reminderType = isOverdue ? 'overdue' : 'upcoming';
-
-      const [missingUsers] = await pool.query(
-        `SELECT o.id AS office_id, u.id AS user_id
-         FROM offices o
-         JOIN user_roles ur ON ur.office_id = o.id
-         JOIN roles r ON r.id = ur.role_id AND r.code = 'zone_city_officer'
-         JOIN users u ON u.id = ur.user_id AND u.status = 'active'
-         LEFT JOIN reports rep ON rep.office_id = o.id AND rep.period_id = ?
-         WHERE o.status = 'active' AND (rep.id IS NULL OR rep.status IN ('draft','returned'))`,
-        [period.id]
-      );
-
-      for (const row of missingUsers) {
-        const [ins] = await pool.execute(
-          `INSERT IGNORE INTO report_reminders (office_id, period_id, reminder_type, sent_to_user_id)
-           VALUES (?, ?, ?, ?)`,
-          [row.office_id, period.id, reminderType, row.user_id]
-        );
-        if (ins.affectedRows) created += 1;
-      }
-    }
-
-    res.json({ reminders_created: created });
+    const result = await runReminders({ db: pool });
+    const created = result.upcoming + result.overdue + result.escalation;
+    res.json({ reminders_created: created, ...result });
   })
 );
 
