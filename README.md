@@ -33,7 +33,7 @@ npm test
 | Path | What it is |
 |---|---|
 | `migrations/` | Database schema (`001`–`006`), applied in order by `npm run migrate`. Never edit an applied file: add a new `007_...sql` instead. |
-| `scripts/` | `migrate.js`, `seed.js`, `create-admin.js`, `import-locations.js`, `backup.js`, `restore.js` |
+| `scripts/` | `migrate.js`, `seed.js`, `create-admin.js`, `import-locations.js`, `backup.js`, `restore.js`, `import-reference-data.js`, `db-grants.js`, `prod-check.js` |
 | `src/config/` | `env.js` (validated settings), `db.js` (MySQL pool + `withTransaction`) |
 | `src/middleware/` | Auth/RBAC, signed DB sessions + CSRF, error handler, idempotency, multipart upload, Zod validation |
 | `src/modules/` | 15 API feature routers (locations, auth, users, drafts, profiles, graduates, cso, volunteers, files, membership, events, inquiries, reporting, cms, audit) |
@@ -49,3 +49,18 @@ npm test
 - **Shared:** `files`, `drafts`, `idempotency_keys`, `reference_counters`, `status_history`, `content_*` (CMS), `audit_logs`
 
 
+
+
+## 4. Operations commands (added 2026-12-01)
+
+| Command | What it does |
+|---|---|
+| `npm run backup` | Dumps the database + private uploads + SHA-256 manifest. Encrypted when `BACKUP_ENC_KEY` is set. |
+| `node scripts/restore.js backups/<folder> --confirm` | Verifies checksums, decrypts if needed, restores database and uploads (including sub-folders). |
+| `npm run import:reference -- data/reference-data.json` | Loads OYF-approved privacy notices, volunteer seasons and indicators (copy `data/reference-data.template.json` first). |
+| `npm run db:grants` | Creates the two least-privilege MySQL accounts. The API account can only INSERT/SELECT on `audit_logs`. Run on the server, and again after migrations that add tables. |
+| `npm run prod:check` | Go-live checklist: config, MFA on privileged accounts, test accounts, OYF data present, audit-log privileges, backup age. Exit code 1 if anything fails. |
+
+Scheduled jobs (`RUN_JOBS=true`, one instance only): every day at 06:00 Africa/Addis_Ababa the server creates report reminders
+(3 days before the deadline, when overdue, and an **escalation** to the office supervisor and the parent regional office after 3 days overdue),
+emails them when SMTP is configured, and deletes expired sessions, drafts, idempotency keys and unused tokens.
