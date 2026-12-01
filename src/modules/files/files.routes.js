@@ -143,7 +143,7 @@ filesRouter.post(
         is_private: Boolean(isPrivate),
       });
     } catch (err) {
-      await fs.unlink(destPath).catch(() => {});
+      await fs.unlink(destPath).catch(() => { });
       throw err;
     }
   })
