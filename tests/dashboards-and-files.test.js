@@ -55,7 +55,7 @@ describe('Phase 1-3: Forms 6-10 Edge Cases, Private File Security & Admin Dashbo
     for (const uuid of createdFileUuids) {
       const [fRows] = await pool.query('SELECT stored_name FROM files WHERE file_uuid = ?', [uuid]);
       if (fRows.length) {
-        await fs.unlink(path.join(path.resolve(env.UPLOAD_DIR), fRows[0].stored_name)).catch(() => {});
+        await fs.unlink(path.join(path.resolve(env.UPLOAD_DIR), fRows[0].stored_name)).catch(() => { });
       }
     }
     if (createdFileUuids.length) await pool.query('DELETE FROM files WHERE file_uuid IN (?)', [createdFileUuids]);
