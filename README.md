@@ -16,7 +16,7 @@ npm install
 #    GRANT ALL ON oyf_database.* TO 'oyf_app'@'localhost';
 
 # 3. configure
-cp .env.example .env        # then edit DB_PASSWORD and SESSION_SECRET
+cp .env.example .env        
 
 # 4. create the tables, roles/permissions, and the first admin
 npm run migrate
