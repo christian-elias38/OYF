@@ -1,0 +1,14 @@
+{
+  "_help": "Fill this in with OYF-APPROVED content only, then run: npm run import:reference -- data/reference-data.json   Items marked \"_example\": true are skipped. Notices are saved as DRAFT unless \"approved\": true. Indicators are always saved as DRAFT: a regional official approves them in the system.",
+  "notices": [
+    { "_example": true, "code": "privacy", "version": "v1", "language": "en", "body": "OYF-approved privacy notice text goes here.", "approved": false },
+    { "_example": true, "code": "privacy", "version": "v1", "language": "om", "body": "Barreeffama OYF mirkaneesse asitti galchi.", "approved": false },
+    { "_example": true, "code": "privacy", "version": "v1", "language": "am", "body": "የOYF ያጸደቀው የግላዊነት ማስታወቂያ እዚህ ይግባ።", "approved": false }
+  ],
+  "volunteerSeasons": [
+    { "_example": true, "season": "summer", "year": 2027, "localNameOm": "", "localNameEn": "Summer volunteer season", "localNameAm": "", "startsOn": "2027-07-01", "endsOn": "2027-08-31" }
+  ],
+  "indicators": [
+    { "_example": true, "code": "YOUTH_REGISTERED", "nameEn": "Youth registered", "nameOm": "", "nameAm": "", "unit": "people", "countBasis": "unique_people", "aggregation": "distinct_count" }
+  ]
+}

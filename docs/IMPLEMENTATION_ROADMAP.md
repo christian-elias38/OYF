@@ -1,6 +1,6 @@
 # OYF Platform — Implementation Roadmap & Checklist
 
-**Last Updated:** 2026-11-30
+**Last Updated:** 2026-12-01
 
 ## Phase 1: Security & Authorization Hardening (Completed)
 - [x] Entity-aware + office-scoped private file authorization (`src/modules/files/files.routes.js`).
@@ -19,12 +19,18 @@
 
 ## Phase 4: OYF Content & Data Dependencies (Blocked on OYF)
 - [ ] Import official OYF 6-zone / 8-city gazetteer (`npm run import:locations`).
-- [ ] Seed OYF-approved `notice_versions`, CSO legal guidance text, volunteer seasonal dates/names, and official reporting indicators/templates.
+- [ ] Fill `data/reference-data.template.json` with OYF-approved notices, volunteer seasons and indicators, then `npm run import:reference`. [ ] CSO legal guidance text and report templates (created/approved in the system).
 - [ ] Enable TOTP MFA on `admin@oyf.org.et` (`id=1`) and remove dev test accounts before production.
 
 ## Phase 5: Frontend & PWA Integration (Separate Repository)
 - [ ] Integrate the public OYF website frontend & PWA using `docs/FRONTEND_PWA_INTEGRATION.md`, retaining About Us, Projects, Gallery, Contact, Donate, and social links.
 
 ## Phase 6: Staging Verification & Handover
-- [ ] Execute `npm run backup` + `node scripts/restore.js <dir> --confirm` drill on staging.
-- [ ] Apply least-privilege MySQL grants (`audit_logs` restricted to `SELECT, INSERT`).
+- [x] Backup + restore drill passed on MySQL 8 (encrypted and plain). [ ] Repeat once on the real staging server.
+- [x] Grants script ready (`npm run db:grants`). [ ] Run it on the real server, then `npm run prod:check`.
+
+## Phase 7: Operations (Completed 2026-12-01)
+- [x] Reminder scheduler with overdue escalation and email delivery (SMTP optional).
+- [x] Drafts hardening (no secrets, size cap, rate limit) + tests.
+- [x] Encrypted backups, recursive restore, privileged backup account, Windows tool paths.
+- [x] `db:grants`, `prod:check`, `import:reference`.
