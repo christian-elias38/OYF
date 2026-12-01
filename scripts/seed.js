@@ -5,14 +5,14 @@
 import { pool } from '../src/config/db.js';
 
 const roles = {
-  youth_participant:    'Youth participant: own profile and applications only',
-  zone_city_officer:    'Zone/city officer: assisted registration and report preparation for the assigned office',
+  youth_participant: 'Youth participant: own profile and applications only',
+  zone_city_officer: 'Zone/city officer: assisted registration and report preparation for the assigned office',
   zone_city_supervisor: 'Zone/city supervisor: reviews office reports, returns corrections, forwards complete submissions',
-  regional_officer:     'Regional officer / leadership: reviews assigned areas, approves reports, templates, consolidated results',
-  it_admin:             'IT administrator: infrastructure, accounts, security, backups. No report approval by default',
-  editor:               'Content editor: drafts public content. No private database access',
-  approver:             'Content approver: approves public content. No private database access',
-  org_admin:            'OYF organizational administrator (handover role): full management of the platform',
+  regional_officer: 'Regional officer / leadership: reviews assigned areas, approves reports, templates, consolidated results',
+  it_admin: 'IT administrator: infrastructure, accounts, security, backups. No report approval by default',
+  editor: 'Content editor: drafts public content. No private database access',
+  approver: 'Content approver: approves public content. No private database access',
+  org_admin: 'OYF organizational administrator (handover role): full management of the platform',
 };
 
 const permissions = {
