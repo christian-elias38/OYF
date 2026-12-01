@@ -35,15 +35,29 @@ try {
     '[client]',
     `host=${env.DB_HOST}`,
     `port=${env.DB_PORT}`,
-    `user=${env.DB_USER}`,
-    `password=${env.DB_PASSWORD}`,
+    `user=${env.BACKUP_DB_USER ?? env.DB_USER}`,
+    `password=${env.BACKUP_DB_PASSWORD ?? env.DB_PASSWORD}`,
   ].join('\n');
   await fs.writeFile(tmpCnf, cnfContent, { mode: 0o600 });
 
-  const sql = await fs.readFile(path.join(backupDir, 'database.sql'), 'utf8');
+  let sql;
+  if (manifest.encrypted) {
+    if (!env.BACKUP_ENC_KEY) throw new Error('This backup is encrypted. Set BACKUP_ENC_KEY (the same key used to create it).');
+    const raw = await fs.readFile(path.join(backupDir, 'database.sql.enc'));
+    const key = crypto.createHash('sha256').update(env.BACKUP_ENC_KEY).digest();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12));
+    decipher.setAuthTag(raw.subarray(12, 28));
+    try {
+      sql = Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8');
+    } catch {
+      throw new Error('Could not decrypt the backup: wrong BACKUP_ENC_KEY or the file was tampered with.');
+    }
+  } else {
+    sql = await fs.readFile(path.join(backupDir, 'database.sql'), 'utf8');
+  }
   await new Promise((resolve, reject) => {
     const child = execFile(
-      'mysql',
+      env.MYSQL_PATH,
       [`--defaults-extra-file=${tmpCnf}`, '--default-character-set=utf8mb4', env.DB_NAME],
       (err) => (err ? reject(err) : resolve())
     );
@@ -51,20 +65,20 @@ try {
     child.stdin.end();
   });
 
-  const srcUploads = path.join(backupDir, 'uploads');
-  const destUploads = path.resolve(env.UPLOAD_DIR);
-  await fs.mkdir(destUploads, { recursive: true });
-  const entries = await fs.readdir(srcUploads, { withFileTypes: true }).catch(() => []);
-  for (const entry of entries) {
-    if (entry.isFile()) {
-      await fs.copyFile(path.join(srcUploads, entry.name), path.join(destUploads, entry.name));
+  const copyTree = async (src, dest) => {
+    const entries = await fs.readdir(src, { withFileTypes: true }).catch(() => []);
+    await fs.mkdir(dest, { recursive: true });
+    for (const e of entries) {
+      if (e.isDirectory()) await copyTree(path.join(src, e.name), path.join(dest, e.name));
+      else if (e.isFile()) await fs.copyFile(path.join(src, e.name), path.join(dest, e.name));
     }
-  }
+  };
+  await copyTree(path.join(backupDir, 'uploads'), path.resolve(env.UPLOAD_DIR));
 
   console.log(`Restore verified and completed from ${backupDir}`);
 } catch (err) {
   console.error('Restore failed:', err.message);
   process.exitCode = 1;
 } finally {
-  await fs.unlink(tmpCnf).catch(() => {});
+  await fs.unlink(tmpCnf).catch(() => { });
 }
