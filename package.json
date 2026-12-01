@@ -1,10 +1,12 @@
 {
   "name": "oyf-backend",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Oromia Youth Federation website: database and API (Node.js + Express + MySQL)",
   "type": "module",
   "private": true,
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
@@ -15,7 +17,10 @@
     "import:locations": "node scripts/import-locations.js",
     "backup": "node scripts/backup.js",
     "restore": "node scripts/restore.js",
-    "test": "vitest run"
+    "test": "vitest run",
+    "import:reference": "node scripts/import-reference-data.js",
+    "db:grants": "node scripts/db-grants.js",
+    "prod:check": "node scripts/prod-check.js"
   },
   "dependencies": {
     "argon2": "^0.41.1",
@@ -25,6 +30,7 @@
     "express-rate-limit": "^7.4.1",
     "helmet": "^8.0.0",
     "mysql2": "^3.11.4",
+    "nodemailer": "^6.10.1",
     "pino": "^9.5.0",
     "pino-http": "^10.3.0",
     "zod": "^3.23.8"
