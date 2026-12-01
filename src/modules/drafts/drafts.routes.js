@@ -3,9 +3,24 @@ import { z } from 'zod';
 import { pool } from '../../config/db.js';
 import { asyncHandler, validateBody, validateParams } from '../../middleware/validate.js';
 import { randomToken, sha256 } from '../../utils/crypto.js';
-import { forbidden, notFound } from '../../utils/errors.js';
+import { badRequest, forbidden, notFound } from '../../utils/errors.js';
+import rateLimit from 'express-rate-limit';
+import { env } from '../../config/env.js';
 
 export const draftsRouter = Router();
+
+// Drafts hold unfinished answers only. Never accept passwords, and cap the size so nobody can fill the database.
+const SECRET_KEY = /pass(word)?|secret|token|otp|mfa/i;
+function assertSafeDraft(data) {
+  const walk = (o) => Object.entries(o ?? {}).some(([k, v]) => SECRET_KEY.test(k) || (v && typeof v === 'object' && walk(v)));
+  if (walk(data)) throw badRequest('DRAFT_CONTAINS_SECRET', 'Drafts cannot contain passwords or tokens');
+  if (JSON.stringify(data).length > 100_000) throw badRequest('DRAFT_TOO_LARGE', 'Draft is too large (max 100 KB)');
+}
+const anonymousDraftLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false,
+  skip: (req) => env.NODE_ENV === 'test' || Boolean(req.user),
+  handler: (req, res) => res.status(429).json({ error: { code: 'TOO_MANY_DRAFTS', message: 'Too many drafts. Please try again later.' } }),
+});
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
 
@@ -57,9 +72,11 @@ draftsRouter.get(
 
 draftsRouter.post(
   '/drafts',
+  anonymousDraftLimiter,
   validateBody(createDraftSchema),
   asyncHandler(async (req, res) => {
     const { form_code, data } = req.body;
+    assertSafeDraft(data);
     const resumeToken = req.user ? null : randomToken(24);
     const tokenHash = resumeToken ? sha256(resumeToken) : null;
 
@@ -98,6 +115,7 @@ draftsRouter.put(
   validateBody(updateDraftSchema),
   asyncHandler(async (req, res) => {
     await resolveDraftAccess(req, req.params.id);
+    assertSafeDraft(req.body.data);
     await pool.execute(
       `UPDATE drafts SET data = ?, expires_at = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL 14 DAY) WHERE id = ?`,
       [JSON.stringify(req.body.data), req.params.id]
